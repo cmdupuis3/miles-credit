@@ -1,0 +1,412 @@
+"""Laptop-side data shapes shared by core and faces.
+
+Owned by the orchestrator (see CONTRACTS.md). Faces use these models as MCP
+output schemas and JSON API bodies, so field names are part of the public
+surface: add fields freely, but rename or remove only with a protocol bump.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+RunKind = Literal["preprocess", "train", "rollout", "realtime"]
+RunState = Literal["planned", "queued", "running", "completed", "failed", "cancelled", "stopped", "unknown"]
+JobStateName = Literal["queued", "held", "running", "finished", "gone", "unknown"]
+HealthFlag = Literal["ok", "stalled", "lost", "nan", "diverging", "walltime_risk"]
+Severity = Literal["error", "warning", "info"]
+ConnectionState = Literal["connected", "needs_login", "unreachable", "local"]
+
+
+class _Model(BaseModel):
+    # NaN/Inf travel as "NaN"/"Infinity"/"-Infinity" (CONTRACTS A1.15), so JSON stays valid when a run diverges.
+    model_config = ConfigDict(extra="allow", populate_by_name=True, ser_json_inf_nan="strings")
+
+
+# ---------------------------------------------------------------------------
+# Hosts and connections
+# ---------------------------------------------------------------------------
+
+
+class HostInfo(_Model):
+    name: str
+    transport: Literal["inproc", "ssh", "local"]
+    ssh: str | None = None
+    python: str
+    default: bool = False
+
+
+class ConnectionStatus(_Model):
+    host: str
+    state: ConnectionState
+    detail: str | None = None
+    login_command: str | None = Field(None, description="Command the user can run in a terminal to log in.")
+    master_age_s: float | None = None
+    remote: dict[str, Any] | None = Field(None, description="The `hello` result, when connected.")
+
+
+# ---------------------------------------------------------------------------
+# Findings and config tools
+# ---------------------------------------------------------------------------
+
+
+class Finding(_Model):
+    severity: Severity
+    where: str
+    message: str
+    fix: str | None = None
+
+
+class CheckResult(_Model):
+    config: str | None
+    errors: int
+    warnings: int
+    findings: list[Finding]
+    derived: dict[str, Any] = Field(default_factory=dict)
+    ran: Literal["remote", "local"] = "remote"
+    cli: str | None = None
+
+
+class ConfigText(_Model):
+    host: str
+    path: str
+    text: str
+    sha256: str
+
+
+class EditOp(_Model):
+    op: Literal["set", "delete", "merge"]
+    path: str = Field(description="Dotted config path, e.g. trainer.num_epoch or data.source.ERA5.levels")
+    value: Any = None
+
+
+class EditResult(_Model):
+    host: str
+    path: str
+    diff: str
+    written: bool
+    sha256: str | None
+    check: CheckResult | None = None
+
+
+# ---------------------------------------------------------------------------
+# Plans
+# ---------------------------------------------------------------------------
+
+
+class PlanJob(_Model):
+    index: int
+    script: str
+    config: str
+    depends_on_index: int | None = None
+
+
+class Plan(_Model):
+    plan_id: str
+    host: str
+    expires_at: datetime
+    run_id: str
+    run_dir: str
+    kind: RunKind
+    name: str
+    config: str
+    config_sha256: str
+    save_loc: str
+    target: dict[str, Any]
+    epochs_total: int | None = None
+    epochs_per_job: int | None = None
+    jobs: list[PlanJob]
+    warnings: list[str] = Field(default_factory=list)
+    gpu_hours_estimate: float | None = None
+    cli: str
+    request: dict[str, Any] = Field(default_factory=dict, description="The remote plan request, incl. run_id.")
+    scripts_sha256: list[str] = Field(default_factory=list)
+    log_dir: str | None = None
+    parent_run_id: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Runs
+# ---------------------------------------------------------------------------
+
+
+class JobView(_Model):
+    index: int
+    job_id: str
+    job_key: str
+    state: JobStateName = "unknown"
+    raw_state: str | None = None
+    exit_status: int | None = None
+    signal: str | None = None
+    exec_host: str | None = None
+    estimated_start: datetime | None = None
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
+    walltime_used: str | None = None
+    walltime_limit: str | None = None
+    comment: str | None = None
+
+
+class Progress(_Model):
+    epoch: int | None = None
+    batch: int | None = None
+    batches: int | None = None
+    loss: float | None = Field(None, description="Mean over the most recent progress window.")
+    loss_epoch: float | None = Field(None, description="Running mean for the current epoch.")
+    lr: float | None = None
+    grad_norm: float | None = None
+    samples_per_s: float | None = None
+    eta_epoch_s: float | None = None
+    source: Literal["events", "tqdm", "csv"] = "events"
+    updated_at: datetime | None = None
+
+
+class Checkpoint(_Model):
+    path: str
+    epoch: int | None = None
+    kind: str | None = None
+    at: datetime | None = None
+
+
+class EpochTail(_Model):
+    """The last epochs of one loss column, enough for a sparkline (CONTRACTS Amendment 9)."""
+
+    metric: str = Field(description="The training_log.csv column: the one `best` is judged on (valid_loss if any).")
+    epochs: list[int | None] = Field(description="The epoch of each value.")
+    values: list[float | None] = Field(description="Oldest first; null where the row has no number.")
+
+
+class RunSnapshot(_Model):
+    run_id: str
+    host: str
+    name: str
+    kind: RunKind
+    state: RunState
+    detail: str = Field("", description='Human summary, e.g. "Epoch 34 of 100 · job 4 of 10".')
+    health: list[HealthFlag] = Field(default_factory=lambda: ["ok"])
+    health_notes: list[str] = Field(default_factory=list)
+    created: datetime | None = None
+    created_by: str | None = None
+    config: str | None = None
+    save_loc: str | None = None
+    run_dir: str | None = None
+    target: dict[str, Any] = Field(default_factory=dict)
+    epochs_total: int | None = None
+    epochs_per_job: int | None = None
+    jobs: list[JobView] = Field(default_factory=list)
+    progress: Progress | None = None
+    latest_epoch: dict[str, Any] | None = Field(None, description="Most recent training_log.csv row.")
+    epoch_tail: EpochTail | None = Field(
+        None,
+        description="The validation loss of the last 50 epochs, for sparklines. Left out of MCP tool results; "
+        "get_run_metrics has every row.",
+    )
+    best: dict[str, Any] | None = Field(None, description="{epoch, metric, value} of the best validation row.")
+    last_checkpoint: Checkpoint | None = None
+    stop_reason: str | None = None
+    error: dict[str, Any] | None = None
+    parent_run_id: str | None = None
+    as_of: datetime | None = Field(None, description="Time of the last successful sync of this run.")
+    stale: bool = False
+    cli: str | None = Field(None, description="Equivalent credit CLI command.")
+
+
+class LocalEvent(_Model):
+    seq: int
+    run_id: str | None = None
+    host: str | None = None
+    ts: datetime
+    type: str
+    src: dict[str, Any] | None = None
+    data: dict[str, Any] = Field(default_factory=dict)
+
+
+class EventPage(_Model):
+    events: list[LocalEvent]
+    next_after: int = Field(description="Pass as `after` to continue.")
+
+
+class Metrics(_Model):
+    run_id: str
+    source: Literal["epoch", "progress"]
+    columns: list[str]
+    rows: list[list[Any]] = Field(default_factory=list, description="For source=epoch: training_log.csv rows.")
+    t: list[datetime] = Field(default_factory=list, description="For source=progress: bucket times.")
+    fields: dict[str, dict[str, list[float | None]]] = Field(
+        default_factory=dict, description="For source=progress: field -> {min, mean, max}."
+    )
+    as_of: datetime | None = None
+    stale: bool = False
+
+
+class Logs(_Model):
+    run_id: str
+    job_key: str | None
+    path: str | None
+    text: str
+    current_frame: str | None = None
+    offset: int | None = Field(
+        None,
+        description="Byte offset in the log file after the last complete line of `text` (a cursor). "
+        "`log.appended` events carry the same kind of offset, so a reader can tell which appends it already has.",
+    )
+    as_of: datetime | None = None
+    stale: bool = False
+
+
+class Diagnosis(_Model):
+    run_id: str
+    summary: str
+    findings: list[Finding]
+    exit_status: int | None = None
+    signal: str | None = None
+    traceback_tail: str | None = None
+    log_excerpt: str | None = None
+    suggested_next: list[str] = Field(default_factory=list)
+
+
+class SyncReport(_Model):
+    host: str
+    as_of: datetime | None
+    runs_updated: int
+    new_runs: int
+    events: int
+    errors: list[str] = Field(default_factory=list)
+
+
+class WaitResult(_Model):
+    run_id: str
+    reason: Literal["matched", "timeout", "finished"]
+    snapshot: RunSnapshot
+    events: list[LocalEvent]
+    next_after: int
+
+
+class CancelResult(_Model):
+    run_id: str
+    cancelled: list[str]
+    errors: dict[str, str] = Field(default_factory=dict)
+
+
+class FileEntry(_Model):
+    name: str
+    type: Literal["file", "dir"]
+    size: int | None = None
+    mtime: float | None = None
+
+
+class Listing(_Model):
+    host: str
+    path: str
+    entries: list[FileEntry]
+    truncated: bool = False
+
+
+class OutputFile(_Model):
+    path: str
+    size: int | None = None
+    mtime: float | None = None
+
+
+class Outputs(_Model):
+    run_id: str
+    checkpoints: list[OutputFile] = Field(default_factory=list)
+    forecast_dir: str | None = None
+    files: list[OutputFile] = Field(default_factory=list)
+    truncated: bool = False
+    as_of: datetime | None = None
+    stale: bool = False
+
+
+# ---- the bridge between Claude and CREDIT Studio (CONTRACTS Amendment 10; credit-gui DESIGN §5.10) -------------
+
+
+class ActivityEntry(_Model):
+    """One thing the user or an agent did, from CREDIT Studio's activity log."""
+
+    id: int
+    at: datetime
+    actor: Literal["user", "agent"] = Field(
+        description="Set by the studio from how the request was authenticated: the browser session is the user."
+    )
+    kind: str = Field(description='e.g. "view", "draft", "approval.decided", "run.started", "config.saved", "tool".')
+    text: str = Field(description="One line for people.")
+    run_id: str | None = None
+    save_loc: str | None = None
+    path: str | None = None
+    host: str | None = None
+    data: dict[str, Any] = Field(default_factory=dict)
+    count: int = Field(1, description="How many times in a row this happened.")
+
+
+class ActivityPage(_Model):
+    entries: list[ActivityEntry] = Field(description="Newest first.")
+    seen_up_to: int = Field(0, description="The newest user entry an agent has read (get_studio_context).")
+
+
+class StudioFocus(_Model):
+    """What CREDIT Studio's browser tab shows."""
+
+    route: str = ""
+    view: str = Field("", description="all, exp, approvals, activity, new, ...")
+    save_loc: str | None = Field(None, description="The experiment open, if any.")
+    run_id: str | None = None
+    tab: str | None = Field(None, description="monitor, config, launch, results or files.")
+    config_path: str | None = None
+    draft_ops: list[EditOp] = Field(default_factory=list, description="Unsaved edits to config_path.")
+    visible: bool = True
+    updated_at: datetime | None = None
+
+
+# What a guide step can point at in CREDIT Studio's GUI (Amendment 11). The GUI marks these elements with
+# `data-guide="<target>"`; its tests check that every fixed target is marked somewhere.
+GUIDE_FIXED_TARGETS = (
+    "nav:new", "nav:all", "nav:approvals", "nav:activity", "button:sync",
+    "panel:loss", "panel:vars", "panel:log", "panel:jobs", "button:resume", "button:cancel",
+    "panel:changes", "button:save", "button:discard",
+    "panel:plan", "button:submit",
+    "panel:rollouts",
+)  # fmt: skip
+GUIDE_PATTERNS = {
+    "experiment": "the experiment in the rail (give save_loc or run_id)",
+    "tab:<monitor|config|launch|results|files>": "a tab of the experiment",
+    "field:<dotted.path>": "a config field on the Config tab, e.g. field:trainer.num_epoch",
+    "approval:<approval_id>": "an approval card",
+    "button:connect:<host>": "a host's Connect button",
+}
+GUIDE_MAX_STEPS = 12
+
+
+class GuideStepIn(_Model):
+    target: str = Field(description="What to highlight: one of the guide targets, e.g. tab:config or button:save.")
+    note: str = Field("", description="One short line shown with the step.")
+    save_loc: str | None = Field(None, description="The experiment the step is in, when it's on an experiment page.")
+    run_id: str | None = Field(None, description="Or the run, which names its experiment.")
+
+
+class GuideStep(GuideStepIn):
+    id: str
+
+
+class GuideState(_Model):
+    """Claude's guide: a stack of things for the user to click, the top first. Clicking the top pops it."""
+
+    steps: list[GuideStep] = Field(default_factory=list, description="Top (next to click) first.")
+    done: int = Field(0, description="Steps the user clicked or skipped since the guide was set.")
+    skipped: int = 0
+    stopped: bool = Field(False, description="The user stopped the guide.")
+
+
+class StudioContext(_Model):
+    studio: bool = Field(description="Whether CREDIT Studio is running.")
+    gui_open: bool = Field(description="Whether a browser tab showed the studio in the last 75 s.")
+    focus: StudioFocus | None = None
+    activity: list[ActivityEntry] = Field(
+        default_factory=list, description="The user's entries since an agent last looked, oldest first."
+    )
+    unseen: int = Field(0, description="How many user entries were new before this read.")
+    more: int = Field(0, description="Older unseen entries left out of `activity`.")
+    seen_up_to: int = 0
+    guide: GuideState | None = Field(None, description="Your guide, while one is set or just finished.")

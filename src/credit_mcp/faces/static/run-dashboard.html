@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CREDIT run</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1d2330; --muted: #5d6676; --line: #d9dee7; --card: #f6f8fb;
+    --train: #2f6fdf; --valid: #d9622b; --ok: #1f8a4c; --warn: #b7791f; --bad: #c53030;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #15181e; --fg: #e6e9ef; --muted: #9aa3b2; --line: #2c323d; --card: #1c2028;
+            --train: #6ea0ff; --valid: #ff9a66; --ok: #4cc785; --warn: #e3b341; --bad: #ff6b6b; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 12px 16px; background: var(--bg); color: var(--fg);
+         font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 12px; }
+  h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .state { font-weight: 600; text-transform: uppercase; font-size: 12px; padding: 2px 8px; border-radius: 10px;
+           background: var(--card); border: 1px solid var(--line); }
+  .state.running, .state.completed { color: var(--ok); }
+  .state.queued, .state.stopped, .state.unknown { color: var(--warn); }
+  .state.failed, .state.cancelled { color: var(--bad); }
+  .muted { color: var(--muted); font-size: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 10px 0; }
+  .tile { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+  .tile b { display: block; font-size: 16px; font-variant-numeric: tabular-nums; }
+  svg { width: 100%; height: 220px; display: block; }
+  .axis { stroke: var(--line); }
+  .lbl { fill: var(--muted); font-size: 10px; }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); }
+  .sw { display: inline-block; width: 10px; height: 3px; vertical-align: middle; margin-right: 4px; }
+  .flags { color: var(--bad); font-size: 13px; margin: 6px 0; }
+  button { font: inherit; font-size: 12px; background: var(--card); color: var(--fg); border: 1px solid var(--line);
+           border-radius: 6px; padding: 2px 10px; cursor: pointer; }
+  table { border-collapse: collapse; font-size: 12px; width: 100%; margin-top: 8px; }
+  td, th { text-align: left; padding: 2px 6px; border-bottom: 1px solid var(--line); }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="name">CREDIT run</h1>
+  <span id="state" class="state">…</span>
+  <span id="detail" class="muted"></span>
+  <span style="flex:1"></span>
+  <span id="asof" class="muted"></span>
+  <button id="refresh" type="button">Refresh</button>
+</header>
+<div id="flags" class="flags"></div>
+<div class="grid" id="tiles"></div>
+<div class="legend"><span><span class="sw" style="background:var(--train)"></span>train_loss</span>
+  <span><span class="sw" style="background:var(--valid)"></span>valid_loss</span>
+  <label><input type="checkbox" id="logy"> log scale</label></div>
+<svg id="chart" viewBox="0 0 600 220" preserveAspectRatio="none" role="img" aria-label="Loss by epoch"></svg>
+<table id="jobs"></table>
+<p id="msg" class="muted">Waiting for the host to send run data…</p>
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  let runId = null, metrics = null, run = null, nextId = 1;
+  const pending = new Map();
+
+  // ---- MCP Apps host bridge: JSON-RPC 2.0 over postMessage to the parent window ----
+  function send(msg) { if (window.parent && window.parent !== window) window.parent.postMessage(msg, "*"); }
+  function request(method, params) {
+    const id = nextId++;
+    send({ jsonrpc: "2.0", id, method, params });
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      setTimeout(() => { if (pending.delete(id)) reject(new Error("timeout")); }, 30000);
+    });
+  }
+  function notify(method, params) { send({ jsonrpc: "2.0", method, params }); }
+
+  window.addEventListener("message", (ev) => {
+    if (ev.source !== window.parent) return;  // only the host may talk to us
+    const m = ev.data;
+    if (!m || m.jsonrpc !== "2.0") return;
+    if (m.id !== undefined && pending.has(m.id) && !m.method) {
+      const p = pending.get(m.id); pending.delete(m.id);
+      m.error ? p.reject(m.error) : p.resolve(m.result);
+      return;
+    }
+    if (m.method === "ui/notifications/tool-input" && m.params && m.params.arguments) {
+      runId = m.params.arguments.run_id || runId;
+    } else if (m.method === "ui/notifications/tool-result" && m.params) {
+      accept(m.params.structuredContent || m.params.structured_content);
+    } else if (m.method === "ui/notifications/host-context-changed") {
+      /* theme etc.: CSS follows prefers-color-scheme */
+    }
+  });
+
+  async function callTool(name, args) {
+    const res = await request("tools/call", { name, arguments: args });
+    if (res && res.isError) throw new Error((res.content && res.content[0] && res.content[0].text) || "error");
+    return res && (res.structuredContent || res.structured_content);
+  }
+
+  async function refresh() {
+    if (!runId) return;
+    $("msg").textContent = "Refreshing…";
+    try {
+      const [r, m] = await Promise.all([
+        callTool("get_run", { run_id: runId, max_age_s: 30 }),
+        callTool("get_run_metrics", { run_id: runId, source: "epoch" }),
+      ]);
+      if (r) run = r;
+      if (m) metrics = m;
+      render();
+      $("msg").textContent = "";
+    } catch (e) {
+      $("msg").textContent = "Could not refresh: " + (e.message || e);
+    }
+  }
+
+  function accept(sc) {
+    if (!sc) return;
+    if (sc.run) { run = sc.run; runId = run.run_id; }
+    if (sc.metrics) metrics = sc.metrics;
+    render();
+    $("msg").textContent = "";
+  }
+
+  // ---- rendering ----
+  const num = (v) => {
+    if (v === null || v === undefined || v === "") return "–";
+    if (typeof v === "string") return v;
+    if (Math.abs(v) >= 1e4 || (Math.abs(v) < 1e-3 && v !== 0)) return v.toExponential(2);
+    return (+v.toPrecision(4)).toString();
+  };
+  function age(ts) {
+    if (!ts) return "never synced";
+    const s = (Date.now() - Date.parse(ts)) / 1000;
+    if (s < 90) return `updated ${Math.round(s)} s ago`;
+    if (s < 5400) return `updated ${Math.round(s / 60)} min ago`;
+    return `updated ${(s / 3600).toFixed(1)} h ago`;
+  }
+  function tile(label, value) {
+    const d = document.createElement("div"); d.className = "tile";
+    const b = document.createElement("b"); b.textContent = value;
+    d.append(b, document.createTextNode(label)); return d;
+  }
+
+  function render() {
+    if (run) {
+      $("name").textContent = `${run.name} · ${run.run_id}`;
+      $("state").textContent = run.state; $("state").className = "state " + run.state;
+      $("detail").textContent = run.detail || "";
+      $("asof").textContent = age(run.as_of) + (run.stale ? " (stale)" : "");
+      const flags = (run.health || []).filter((h) => h !== "ok");
+      $("flags").textContent = flags.length ? "⚠ " + flags.join(", ") + ((run.health_notes || []).length ? " — " + run.health_notes.join("; ") : "") : "";
+      if (run.error && run.error.code === "partial_submit") $("flags").textContent += " ⚠ partial submit";
+      const p = run.progress || {}, le = run.latest_epoch || {}, best = run.best || {};
+      const tiles = $("tiles"); tiles.replaceChildren(
+        tile("epoch", p.epoch != null ? `${p.epoch}${run.epochs_total ? " / " + run.epochs_total : ""}` : num(le.epoch)),
+        tile("batch", p.batch != null && p.batches ? `${p.batch} / ${p.batches}` : "–"),
+        tile("loss (window)", num(p.loss)),
+        tile("valid_loss (last)", num(le.valid_loss)),
+        tile("best " + (best.metric || ""), best.value != null ? `${num(best.value)} @${best.epoch}` : "–"),
+        tile("lr", num(p.lr)),
+      );
+      const jobs = $("jobs"); jobs.replaceChildren();
+      if ((run.jobs || []).length) {
+        const h = jobs.insertRow(); ["job", "id", "state", "walltime", "host"].forEach((t) => { const c = document.createElement("th"); c.textContent = t; h.append(c); });
+        for (const j of run.jobs) {
+          const r = jobs.insertRow();
+          [j.index, j.job_id, j.state + (j.exit_status != null ? ` (exit ${j.exit_status})` : ""),
+           j.walltime_used ? `${j.walltime_used} / ${j.walltime_limit || "?"}` : (j.estimated_start ? "start ~" + j.estimated_start : ""),
+           j.exec_host || ""].forEach((t) => { r.insertCell().textContent = t; });
+        }
+      }
+    }
+    drawChart();
+  }
+
+  function drawChart() {
+    const svg = $("chart"); svg.replaceChildren();
+    if (!metrics || !metrics.rows || !metrics.rows.length) return;
+    const cols = metrics.columns, ei = cols.indexOf("epoch");
+    const series = [["train_loss", "var(--train)"], ["valid_loss", "var(--valid)"]]
+      .map(([c, color]) => ({ color, i: cols.indexOf(c) })).filter((s) => s.i >= 0);
+    const logy = $("logy").checked;
+    const f = (v) => (typeof v === "number" && isFinite(v) && (!logy || v > 0)) ? (logy ? Math.log10(v) : v) : null;
+    const pts = series.map((s) => metrics.rows.map((r, k) => [ei >= 0 ? r[ei] : k, f(r[s.i])]).filter((p) => p[1] !== null && typeof p[0] === "number"));
+    const all = pts.flat(); if (!all.length) return;
+    const xs = all.map((p) => p[0]), ys = all.map((p) => p[1]);
+    let [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    if (x1 === x0) x1 = x0 + 1; if (y1 === y0) { y1 += 1; y0 -= 1; }
+    const W = 600, H = 220, L = 46, B = 20, T = 8, R = 8;
+    const sx = (x) => L + (x - x0) / (x1 - x0) * (W - L - R), sy = (y) => T + (1 - (y - y0) / (y1 - y0)) * (H - T - B);
+    const NS = "http://www.w3.org/2000/svg";
+    const el = (tag, attrs, text) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text) e.textContent = text; svg.append(e); return e; };
+    el("line", { x1: L, y1: H - B, x2: W - R, y2: H - B, class: "axis" });
+    el("line", { x1: L, y1: T, x2: L, y2: H - B, class: "axis" });
+    for (let k = 0; k <= 4; k++) {
+      const y = y0 + (y1 - y0) * k / 4;
+      el("text", { x: L - 4, y: sy(y) + 3, "text-anchor": "end", class: "lbl" }, num(logy ? Math.pow(10, y) : y));
+    }
+    el("text", { x: L, y: H - 4, class: "lbl" }, `epoch ${x0}`);
+    el("text", { x: W - R, y: H - 4, "text-anchor": "end", class: "lbl" }, `${x1}`);
+    pts.forEach((p, k) => {
+      if (!p.length) return;
+      el("polyline", { points: p.map(([x, y]) => `${sx(x).toFixed(1)},${sy(y).toFixed(1)}`).join(" "), fill: "none",
+                       stroke: series[k].color, "stroke-width": 2, "vector-effect": "non-scaling-stroke" });
+    });
+  }
+
+  $("refresh").addEventListener("click", refresh);
+  $("logy").addEventListener("change", drawChart);
+  // Auto-refresh at most every 120 s, only while visible and the run is still active.
+  let lastRefresh = Date.now();
+  setInterval(() => {
+    if (document.visibilityState !== "visible") return;
+    if (!run || (run.state !== "running" && run.state !== "queued")) return;
+    if (Date.now() - lastRefresh < 120000) return;
+    lastRefresh = Date.now();
+    refresh();
+  }, 10000);
+
+  request("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "credit-run-dashboard", version: "0.1.0" },
+                             appCapabilities: {} })
+    .then(() => notify("ui/notifications/initialized", {}))
+    .catch(() => { $("msg").textContent = "No MCP Apps host detected. Use the get_run tool for a text snapshot."; });
+  new ResizeObserver(() => notify("ui/notifications/size-changed", { width: document.body.scrollWidth, height: document.body.scrollHeight }))
+    .observe(document.body);
+})();
+</script>
+</body>
+</html>
