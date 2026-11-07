@@ -1,0 +1,1422 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>CREDIT Studio</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,500..800&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: app shell. Experiment rail left, workspace centre, assistant drawer right.
+   Every experiment carries a lifecycle strip (Configure → Evaluate); every action shows the CLI command it stands for.
+   Collapses to one column on phones. Palette drawn from the CREDIT logo: navy wordmark, ocean blue, analysis-chart oranges. */
+:root{
+  --bg:#F2F5F8; --surface:#FFFFFF; --sunk:#E8EDF2; --line:#D3DCE4; --line-2:#B3C1CD;
+  --fg:#0D1F31; --muted:#4F6377; --faint:#7C90A2;
+  --accent:#0A4E9B; --accent-ink:#FFFFFF; --accent-soft:#DDEAF6; --accent-line:#9DC0E3;
+  --ok:#1B7A53; --ok-soft:#DCF0E5; --warn:#975F00; --warn-soft:#FAEDD3; --err:#B5342A; --err-soft:#F8E0DC; --info:#3A6B96; --info-soft:#E2ECF5;
+  --s1:#0A4E9B; --s2:#D46C17; --s3:#7356B0; --grid:#E4EAF0;
+  --code-bg:#0F1C2A; --code-fg:#D3E0EC; --code-k:#86C1F0; --code-s:#F0C36A; --code-n:#9AD7A4; --code-c:#7590A6; --code-hl:#1B3149; --code-line:#5E7488;
+  --shadow:0 1px 2px rgba(13,31,49,.06), 0 6px 20px rgba(13,31,49,.07);
+  --f-display:"Archivo","Helvetica Neue",Arial,sans-serif;
+  --f-ui:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --f-mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0A131C; --surface:#101C28; --sunk:#0C1620; --line:#203241; --line-2:#34495B;
+    --fg:#DAE5EE; --muted:#97AABA; --faint:#6A7F91;
+    --accent:#6AAEF0; --accent-ink:#06121F; --accent-soft:#132D47; --accent-line:#2B5682;
+    --ok:#4BC08A; --ok-soft:#10302A; --warn:#E6AE48; --warn-soft:#30250E; --err:#F07B6F; --err-soft:#3A1916; --info:#8CB8DF; --info-soft:#142839;
+    --s1:#6AAEF0; --s2:#F09A4C; --s3:#B39BE8; --grid:#1A2936;
+    --code-bg:#07101A; --code-hl:#15283B; --code-line:#4E6476;
+    --shadow:0 1px 2px rgba(0,0,0,.3), 0 6px 20px rgba(0,0,0,.25);
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0A131C; --surface:#101C28; --sunk:#0C1620; --line:#203241; --line-2:#34495B;
+  --fg:#DAE5EE; --muted:#97AABA; --faint:#6A7F91;
+  --accent:#6AAEF0; --accent-ink:#06121F; --accent-soft:#132D47; --accent-line:#2B5682;
+  --ok:#4BC08A; --ok-soft:#10302A; --warn:#E6AE48; --warn-soft:#30250E; --err:#F07B6F; --err-soft:#3A1916; --info:#8CB8DF; --info-soft:#142839;
+  --s1:#6AAEF0; --s2:#F09A4C; --s3:#B39BE8; --grid:#1A2936;
+  --code-bg:#07101A; --code-hl:#15283B; --code-line:#4E6476;
+  --shadow:0 1px 2px rgba(0,0,0,.3), 0 6px 20px rgba(0,0,0,.25);
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{background:var(--bg);color:var(--fg);font:14px/1.45 var(--f-ui);-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:3px}
+.mono{font-family:var(--f-mono);font-size:12.5px}
+.num{font-variant-numeric:tabular-nums}
+.muted{color:var(--muted)} .faint{color:var(--faint)}
+h1,h2,h3{font-family:var(--f-display);font-stretch:88%;text-wrap:balance;margin:0;letter-spacing:-.01em}
+h1{font-size:24px;font-weight:700} h2{font-size:17px;font-weight:650} h3{font-size:14px;font-weight:650}
+.eyebrow{font-size:11px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
+.gutter{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+
+/* ---------- top bar ---------- */
+.topbar{position:sticky;top:env(safe-area-inset-top,0px);z-index:30;background:var(--surface);border-bottom:1px solid var(--line);padding-block:10px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:10px;font-family:var(--f-display);font-weight:750;font-stretch:80%;font-size:19px;letter-spacing:.01em}
+.brand small{font-family:var(--f-ui);font-weight:500;font-size:12px;color:var(--muted);letter-spacing:0;font-stretch:100%}
+.globe{width:26px;height:26px;border-radius:50%;flex:none;background:
+  radial-gradient(circle at 62% 38%, #F2C46B 0 12%, transparent 13%),
+  radial-gradient(circle at 34% 64%, #E07A1F 0 9%, transparent 10%),
+  conic-gradient(from 40deg, #3E2A7A, #1F7F8C, #A6D86B, #F2C46B, #3E2A7A);
+  box-shadow:inset 0 0 0 2px var(--accent)}
+.host{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--sunk);min-width:0}
+.host b{color:var(--fg);font-weight:600}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none}
+.spacer{flex:1}
+.seg{display:inline-flex;border:1px solid var(--line-2);border-radius:7px;overflow:hidden;background:var(--surface)}
+.seg button{border:0;background:transparent;padding:6px 12px;cursor:pointer;font-size:13px;color:var(--muted);white-space:nowrap}
+.seg button+button{border-left:1px solid var(--line-2)}
+.seg button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);font-weight:600}
+.seg button:disabled{opacity:.45;cursor:not-allowed}
+.btn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line-2);background:var(--surface);border-radius:7px;padding:7px 13px;cursor:pointer;font-size:13px;font-weight:500;white-space:nowrap;text-decoration:none}
+.btn:hover{border-color:var(--accent-line);background:var(--accent-soft)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.danger{background:var(--err);border-color:var(--err);color:#fff}
+.btn.ghost{border-color:transparent;background:transparent}
+.btn.small{padding:4px 9px;font-size:12px}
+.btn:disabled{opacity:.5;cursor:not-allowed;filter:none}
+.proto-tag{font-size:11px;font-weight:600;color:var(--warn);background:var(--warn-soft);border-radius:4px;padding:2px 7px;letter-spacing:.03em}
+
+/* ---------- shell ---------- */
+.shell{display:grid;grid-template-columns:250px minmax(0,1fr);gap:22px;padding-block:18px 40px;align-items:start}
+.rail{position:sticky;top:calc(env(safe-area-inset-top,0px) + 70px);display:flex;flex-direction:column;gap:12px;min-width:0}
+.rail-list{display:flex;flex-direction:column;gap:2px}
+.rail-item{display:grid;grid-template-columns:10px minmax(0,1fr);gap:4px 10px;align-items:center;text-align:left;border:1px solid transparent;background:transparent;padding:8px 10px;border-radius:8px;cursor:pointer;width:100%}
+.rail-item:hover{background:var(--surface);border-color:var(--line)}
+.rail-item[aria-current="true"]{background:var(--surface);border-color:var(--line-2);box-shadow:var(--shadow)}
+.rail-item .nm{font-family:var(--f-mono);font-size:12.5px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rail-item .sub{grid-column:2;font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sdot{width:9px;height:9px;border-radius:50%}
+.sdot.run{background:var(--s1);box-shadow:0 0 0 3px var(--accent-soft)}
+.sdot.queue{background:transparent;border:2px solid var(--warn)}
+.sdot.fail{background:var(--err)}
+.sdot.done{background:var(--ok)}
+.sdot.todo{background:var(--faint)}
+.rail-foot{font-size:12px;color:var(--muted);border-top:1px solid var(--line);padding-top:10px;display:flex;flex-direction:column;gap:4px}
+.rail-foot code{font-family:var(--f-mono);font-size:11.5px;color:var(--fg);word-break:break-all}
+.work{min-width:0;display:flex;flex-direction:column;gap:16px}
+
+/* ---------- experiment header & lifecycle ---------- */
+.xhead{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:flex-end;justify-content:space-between}
+.xhead h1{font-family:var(--f-mono);font-stretch:100%;font-size:21px;font-weight:500;letter-spacing:-.02em;word-break:break-all}
+.meta{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:12.5px;color:var(--muted)}
+.meta code{font-family:var(--f-mono);font-size:12px;color:var(--fg)}
+.life{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.stage{position:relative;padding:10px 12px 10px 14px;display:flex;flex-direction:column;gap:2px;min-width:0;border-right:1px solid var(--line)}
+.stage:last-child{border-right:0}
+.stage .st{display:flex;align-items:center;gap:7px;font-weight:600;font-size:13px}
+.stage .cmd{font-family:var(--f-mono);font-size:11px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stage .ic{width:16px;height:16px;border-radius:50%;flex:none;display:grid;place-items:center;font-size:10px;font-weight:700;border:1.5px solid var(--line-2);color:var(--muted)}
+.stage.done .ic{background:var(--ok);border-color:var(--ok);color:#fff}
+.stage.active{background:var(--accent-soft)}
+.stage.active .ic{border-color:var(--accent);background:var(--surface)}
+.stage.active .ic::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.stage.wait .ic{border-color:var(--warn);border-style:dashed}
+.stage.fail{background:var(--err-soft)}
+.stage.fail .ic{background:var(--err);border-color:var(--err);color:#fff}
+.stage.todo .st{color:var(--muted)}
+.stage::before{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;background:transparent}
+.stage.done::before{background:var(--ok)} .stage.active::before{background:var(--accent)} .stage.fail::before{background:var(--err)} .stage.wait::before{background:var(--warn)}
+
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);overflow-x:auto}
+.tab{border:0;background:transparent;padding:9px 14px;cursor:pointer;font-weight:500;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap;display:flex;gap:7px;align-items:center}
+.tab[aria-selected="true"]{color:var(--fg);border-bottom-color:var(--accent);font-weight:600}
+.badge{font-size:11px;font-weight:600;border-radius:999px;padding:0 6px;min-width:18px;text-align:center;line-height:17px}
+.badge.err{background:var(--err);color:#fff} .badge.warn{background:var(--warn-soft);color:var(--warn)} .badge.info{background:var(--info-soft);color:var(--info)}
+
+/* ---------- generic panels ---------- */
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 16px;min-width:0}
+.panel-h{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.src{font-size:11.5px;color:var(--faint)}
+.src code{font-family:var(--f-mono);font-size:11px}
+.grid2{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:16px}
+.grid-even{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.banner{display:flex;gap:12px;align-items:flex-start;border-radius:10px;padding:12px 14px;border:1px solid}
+.banner.err{background:var(--err-soft);border-color:color-mix(in srgb,var(--err) 35%,transparent)}
+.banner.ok{background:var(--ok-soft);border-color:color-mix(in srgb,var(--ok) 35%,transparent)}
+.banner.info{background:var(--info-soft);border-color:color-mix(in srgb,var(--info) 35%,transparent)}
+.banner.warn{background:var(--warn-soft);border-color:color-mix(in srgb,var(--warn) 35%,transparent)}
+.banner .bx{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.banner .acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.cli{display:inline-flex;align-items:center;gap:8px;max-width:100%;font-family:var(--f-mono);font-size:12px;color:var(--muted);background:var(--sunk);border:1px solid var(--line);border-radius:6px;padding:4px 8px;overflow-x:auto;white-space:nowrap}
+.cli::before{content:"$";color:var(--faint)}
+.cli button{border:0;background:transparent;color:var(--accent);cursor:pointer;font-size:11px;padding:0 0 0 4px;font-family:var(--f-ui);font-weight:600}
+
+/* KPIs */
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.kpi{background:var(--surface);padding:12px 14px;display:flex;flex-direction:column;gap:3px;min-width:0}
+.kpi .v{font-family:var(--f-display);font-stretch:85%;font-size:24px;font-weight:650;font-variant-numeric:tabular-nums;line-height:1.1}
+.kpi .v small{font-size:14px;color:var(--muted);font-weight:500}
+.kpi .d{font-size:12px;color:var(--muted)}
+.kpi .d.good{color:var(--ok)}
+.bar{height:5px;border-radius:3px;background:var(--sunk);overflow:hidden;margin-top:4px}
+.bar i{display:block;height:100%;background:var(--accent);border-radius:3px}
+
+/* charts */
+.chart svg{display:block;width:100%;height:auto}
+.chart .gl{stroke:var(--grid);stroke-width:1}
+.chart .ax{fill:var(--faint);font:11px var(--f-ui)}
+.chart .l1{fill:none;stroke:var(--s1);stroke-width:2}
+.chart .l2{fill:none;stroke:var(--s2);stroke-width:2}
+.chart .l3{fill:none;stroke:var(--s3);stroke-width:2;stroke-dasharray:5 4}
+.chart .a1{fill:var(--s1);opacity:.08}
+.chart .pt1{fill:var(--s1)} .chart .pt2{fill:var(--s2)}
+.chart .best{stroke:var(--ok);stroke-width:1;stroke-dasharray:3 3}
+.chart .bestl{fill:var(--ok);font:600 11px var(--f-ui)}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:14px;height:3px;border-radius:2px;display:inline-block}
+
+/* job chain */
+.chain{display:grid;gap:4px;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
+.job{border-radius:6px;padding:7px 8px;font-size:11.5px;display:flex;flex-direction:column;gap:1px;border:1px solid var(--line);background:var(--sunk);min-width:0}
+.job b{font-weight:600;font-size:12px}
+.job span{font-family:var(--f-mono);font-size:10.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.job.done{background:var(--ok-soft);border-color:color-mix(in srgb,var(--ok) 40%,transparent)}
+.job.run{background:var(--accent-soft);border-color:var(--accent)}
+.job.fail{background:var(--err-soft);border-color:var(--err)}
+.job.held{border-style:dashed}
+.job.cancel{opacity:.55;text-decoration:line-through}
+.chain-wrap{overflow-x:auto}
+.chain-wrap .chain{min-width:520px}
+
+/* tables */
+.tbl-wrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600;text-align:left;padding:6px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:middle}
+tr:last-child td{border-bottom:0}
+td.r,th.r{text-align:right}
+tr.click{cursor:pointer} tr.click:hover td{background:var(--sunk)}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;border-radius:999px;padding:2px 9px;white-space:nowrap}
+.pill.run{background:var(--accent-soft);color:var(--accent)} .pill.queue{background:var(--warn-soft);color:var(--warn)}
+.pill.fail{background:var(--err-soft);color:var(--err)} .pill.done{background:var(--ok-soft);color:var(--ok)} .pill.todo{background:var(--sunk);color:var(--muted)}
+
+/* code */
+.code{background:var(--code-bg);color:var(--code-fg);border-radius:9px;font-family:var(--f-mono);font-size:12px;line-height:1.6;overflow:auto;padding:10px 0}
+.code .yl{display:flex;white-space:pre;padding-right:14px}
+.code .yl .ln{width:42px;flex:none;text-align:right;padding-right:12px;color:var(--code-line);user-select:none}
+.code .yl.hit{background:var(--code-hl)}
+.code .yl.e{box-shadow:inset 3px 0 0 var(--err)} .code .yl.w{box-shadow:inset 3px 0 0 var(--warn)} .code .yl.i{box-shadow:inset 3px 0 0 var(--info)}
+.code .yk{color:var(--code-k)} .code .ys{color:var(--code-s)} .code .yn{color:var(--code-n)} .code .yc{color:var(--code-c)}
+.code pre{margin:0;padding:0 14px;white-space:pre}
+.log .ts{color:var(--code-c)} .log .lvl{color:var(--code-k)} .log .tq{color:var(--code-n)}
+
+/* config editor */
+.cfg{display:grid;grid-template-columns:180px minmax(0,1fr) minmax(0,1.05fr);gap:16px;align-items:start}
+.secnav{display:flex;flex-direction:column;gap:1px;position:sticky;top:calc(env(safe-area-inset-top,0px) + 76px)}
+.secnav button{display:flex;justify-content:space-between;align-items:center;gap:6px;border:0;background:transparent;padding:7px 10px;border-radius:6px;cursor:pointer;text-align:left;font-family:var(--f-mono);font-size:12.5px;color:var(--muted)}
+.secnav button:hover{background:var(--surface)}
+.secnav button[aria-current="true"]{background:var(--surface);color:var(--fg);font-weight:500;box-shadow:inset 2px 0 0 var(--accent)}
+.form{display:flex;flex-direction:column;gap:14px}
+.fgroup{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 14px}
+.field{display:flex;flex-direction:column;gap:4px;min-width:0}
+.field.wide{grid-column:1/-1}
+.field label{font-size:12.5px;font-weight:600;display:flex;justify-content:space-between;gap:8px}
+.field label .k{font-family:var(--f-mono);font-weight:400;font-size:11px;color:var(--faint)}
+.field input[type=text],.field input[type=number],.field select,.field input[type=date]{width:100%;border:1px solid var(--line-2);border-radius:6px;padding:7px 9px;background:var(--surface);min-width:0}
+.field input:focus,.field select:focus{border-color:var(--accent);outline:none;box-shadow:0 0 0 3px var(--accent-soft)}
+.field .help{font-size:12px;color:var(--muted)}
+.field.has-e input,.field.has-e select{border-color:var(--err)}
+.field.has-w input,.field.has-w select{border-color:var(--warn)}
+.fmsg{font-size:12px;border-radius:6px;padding:6px 8px;display:flex;flex-direction:column;gap:4px}
+.fmsg.e{background:var(--err-soft);color:var(--err)} .fmsg.w{background:var(--warn-soft);color:var(--warn)} .fmsg.i{background:var(--info-soft);color:var(--info)}
+.fmsg .t{color:var(--fg)}
+.toggle{display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer}
+.toggle input{width:16px;height:16px;accent-color:var(--accent)}
+
+/* findings */
+.finds{display:flex;flex-direction:column;gap:8px}
+.find{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px;padding:10px 12px;border-radius:8px;background:var(--surface);border:1px solid var(--line)}
+.find .sev{font-size:10.5px;font-weight:700;letter-spacing:.06em;border-radius:4px;padding:2px 6px;align-self:start}
+.find.error .sev{background:var(--err);color:#fff} .find.warning .sev{background:var(--warn-soft);color:var(--warn)} .find.info .sev{background:var(--info-soft);color:var(--info)}
+.find .where{font-family:var(--f-mono);font-size:12px;font-weight:500;overflow-wrap:anywhere}
+.find .msg{grid-column:2;font-size:13px}
+.find .fix{grid-column:2;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.find .fix code{font-family:var(--f-mono);font-size:11.5px;background:var(--sunk);border-radius:4px;padding:2px 6px;white-space:pre-wrap;overflow-wrap:anywhere}
+.allclear{display:flex;align-items:center;gap:8px;color:var(--ok);font-weight:600;font-size:13px}
+
+/* launch */
+.targets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.target{border:1px solid var(--line-2);background:var(--surface);border-radius:9px;padding:10px 12px;text-align:left;cursor:pointer;display:flex;flex-direction:column;gap:3px;min-width:0}
+.target b{font-size:14px}
+.target span{font-size:12px;color:var(--muted)}
+.target[aria-pressed="true"]{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft);background:var(--accent-soft)}
+.target:disabled{cursor:not-allowed;opacity:.6}
+.plan{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 16px;font-size:13px}
+.plan dt{color:var(--muted)} .plan dd{margin:0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.confirm{border:1px solid var(--accent);background:var(--accent-soft);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+
+/* results */
+.maps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.map{display:flex;flex-direction:column;gap:5px;min-width:0}
+.map canvas{width:100%;aspect-ratio:2/1;max-width:100%;border-radius:6px;background:var(--sunk);display:block}
+.map .cap{display:flex;justify-content:space-between;font-size:12px;gap:6px}
+.cbar{height:8px;border-radius:2px}
+.cbar-l{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--accent)}
+
+/* wizard */
+.wsteps{display:flex;gap:4px;overflow-x:auto;padding-bottom:2px}
+.wstep{display:flex;align-items:center;gap:8px;border:0;background:transparent;padding:8px 12px 8px 8px;border-radius:999px;cursor:pointer;color:var(--muted);white-space:nowrap;font-weight:500}
+.wstep .n{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;border:1.5px solid var(--line-2)}
+.wstep[aria-current="step"]{background:var(--surface);color:var(--fg);box-shadow:var(--shadow)}
+.wstep[aria-current="step"] .n{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.wstep.past .n{background:var(--ok-soft);border-color:var(--ok);color:var(--ok)}
+.wiz{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;align-items:start}
+.wiz-side{position:sticky;top:calc(env(safe-area-inset-top,0px) + 76px);display:flex;flex-direction:column;gap:10px;min-width:0}
+.wiz-side .code{max-height:min(62vh,640px)}
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.choice{border:1px solid var(--line-2);border-radius:9px;padding:10px 12px;background:var(--surface);cursor:pointer;text-align:left;display:flex;flex-direction:column;gap:3px;min-width:0}
+.choice b{font-family:var(--f-mono);font-size:12.5px;font-weight:500}
+.choice span{font-size:12px;color:var(--muted)}
+.choice[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft);box-shadow:0 0 0 2px var(--accent-soft)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--line-2);border-radius:999px;padding:4px 10px;font-family:var(--f-mono);font-size:12px;background:var(--surface);cursor:pointer}
+.chip[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.wnav{display:flex;justify-content:space-between;gap:8px;border-top:1px solid var(--line);padding-top:14px}
+.big-choice{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.big-choice .choice{padding:14px}
+.big-choice .choice b{font-family:var(--f-display);font-size:15px;font-weight:650;font-stretch:90%}
+.sysbox{display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:13px;background:var(--sunk);border-radius:8px;padding:10px 12px}
+
+/* drawer */
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(420px,100vw);z-index:50;background:var(--surface);border-left:1px solid var(--line);box-shadow:-12px 0 32px rgba(0,0,0,.12);display:flex;flex-direction:column;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);padding-right:env(safe-area-inset-right,0px)}
+.drawer-h{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--line);gap:8px}
+.drawer-b{flex:1;overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.ctx{display:flex;flex-wrap:wrap;gap:6px}
+.ctx span{font-family:var(--f-mono);font-size:11px;background:var(--sunk);border:1px solid var(--line);border-radius:4px;padding:2px 6px}
+.msg-u{align-self:flex-end;background:var(--accent);color:var(--accent-ink);border-radius:12px 12px 2px 12px;padding:8px 12px;max-width:88%}
+.msg-a{display:flex;flex-direction:column;gap:8px;max-width:100%}
+.msg-a p{margin:0}
+.tool{font-family:var(--f-mono);font-size:11.5px;color:var(--muted);border-left:2px solid var(--line-2);padding:2px 0 2px 8px;overflow-wrap:anywhere}
+.drawer-f{border-top:1px solid var(--line);padding:10px 16px;display:flex;gap:8px}
+.drawer-f input{flex:1;min-width:0;border:1px solid var(--line-2);border-radius:7px;padding:8px 10px;background:var(--surface)}
+.scrim{position:fixed;inset:0;background:rgba(5,15,25,.25);z-index:40}
+
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(20px + env(safe-area-inset-bottom,0px));z-index:60;background:var(--fg);color:var(--bg);border-radius:9px;padding:10px 16px;font-size:13px;box-shadow:var(--shadow);max-width:calc(100vw - 32px)}
+
+.empty{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:18px;border:1px dashed var(--line-2);border-radius:10px;color:var(--muted)}
+.files{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px 14px;font-size:12.5px;align-items:baseline}
+.files code{font-family:var(--f-mono);font-size:12px;overflow-wrap:anywhere}
+.files .faint{font-size:12px}
+
+/* ---------- design notes ---------- */
+.notes{max-width:1080px;margin:0 auto;padding-block:28px 64px;display:flex;flex-direction:column;gap:34px}
+.notes .lede{font-size:17px;line-height:1.55;max-width:68ch;color:var(--fg)}
+.notes h1{font-size:34px;font-weight:750;font-stretch:80%;letter-spacing:-.015em}
+.notes h2{font-size:22px;font-weight:700;font-stretch:84%;margin-bottom:10px}
+.notes p,.notes li{max-width:70ch;line-height:1.6}
+.notes p{margin:0 0 10px}
+.notes code{font-family:var(--f-mono);font-size:12.5px;background:var(--sunk);border-radius:4px;padding:1px 5px}
+.ready{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.ready .panel{display:flex;flex-direction:column;gap:6px}
+.ready .panel p{margin:0;font-size:13.5px}
+.ready .tag{font-family:var(--f-mono);font-size:11.5px;color:var(--accent)}
+.diagram{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px}
+.diagram svg{display:block;min-width:760px;width:100%;height:auto}
+.dg-box{fill:var(--surface);stroke:var(--line-2);stroke-width:1.2}
+.dg-acc{fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.4}
+.dg-new{fill:var(--ok-soft);stroke:var(--ok);stroke-width:1.4;stroke-dasharray:5 3}
+.dg-t{fill:var(--fg);font:600 13px var(--f-ui)}
+.dg-s{fill:var(--muted);font:12px var(--f-ui)}
+.dg-m{fill:var(--muted);font:11.5px var(--f-mono)}
+.dg-line{stroke:var(--line-2);stroke-width:1.5;fill:none}
+.dg-dash{stroke:var(--accent);stroke-width:1.5;fill:none;stroke-dasharray:6 4}
+.dg-arrow{fill:var(--line-2)}
+.dg-arrow-a{fill:var(--accent)}
+.phases{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;counter-reset:ph}
+.phase{border-top:3px solid var(--accent);background:var(--surface);border-radius:0 0 10px 10px;padding:12px 14px;display:flex;flex-direction:column;gap:6px;border-left:1px solid var(--line);border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+.phase .eyebrow{color:var(--accent)}
+.phase ul{margin:0;padding-left:18px;font-size:13px;display:flex;flex-direction:column;gap:4px}
+.phase p{font-size:13px;margin:0}
+.risk{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.risk .panel h3{margin-bottom:4px}
+.risk .panel p{font-size:13.5px;margin:0}
+
+/* ---------- responsive ---------- */
+@media (max-width:1100px){
+  .cfg{grid-template-columns:160px minmax(0,1fr)}
+  .cfg .cfg-yaml{grid-column:1/-1}
+  .targets{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .phases{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:860px){
+  .shell{grid-template-columns:minmax(0,1fr)}
+  .rail{position:static}
+  .rail-list{flex-direction:row;overflow-x:auto;gap:6px;padding-bottom:4px}
+  .rail-item{width:auto;min-width:190px}
+  .rail-foot{display:none}
+  .grid2,.grid-even,.wiz,.ready,.risk{grid-template-columns:minmax(0,1fr)}
+  .wiz-side{position:static}
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .life{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .stage:nth-child(3){border-right:0}
+  .stage:nth-child(-n+3){border-bottom:1px solid var(--line)}
+  .cfg{grid-template-columns:minmax(0,1fr)}
+  .secnav{position:static;flex-direction:row;overflow-x:auto}
+  .secnav button{white-space:nowrap}
+  .big-choice{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:560px){
+  .maps{grid-template-columns:minmax(0,1fr)}
+  .fgroup,.cards,.targets,.phases{grid-template-columns:minmax(0,1fr)}
+  .host{display:none}
+  .life .cmd{display:none}
+  .xhead h1{font-size:17px}
+}
+@media (prefers-reduced-motion:no-preference){
+  .bar i,.job,.stage{transition:background-color .2s, width .4s}
+}
+</style>
+
+<div id="app" class="app"></div>
+
+<script>
+/* =====================================================================
+   CREDIT Studio prototype. All data on this page is example data.
+   Logic ported from the real CLI where noted (credit/cli/*.py).
+   ===================================================================== */
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function rng(seed){ let s = seed >>> 0; return () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296; }
+const range = (a, b) => Array.from({length: b - a + 1}, (_, i) => a + i);
+const store = { get(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }, set(k,v){ try { localStorage.setItem(k,v); } catch(e){} } };
+
+/* ---------- constants mirrored from the CLI ---------- */
+const STAGES = [
+  {name:'Configure', cmd:'credit begin'},
+  {name:'Check', cmd:'credit check'},
+  {name:'Preprocess', cmd:'credit preprocess'},
+  {name:'Train', cmd:'credit submit'},
+  {name:'Roll out', cmd:'credit rollout'},
+  {name:'Evaluate', cmd:'credit metrics'},
+];
+// credit/cli/_common.py  _CASPER_GPU_NODES  (max GPUs per node, node memory GB)
+const CASPER_GPU_NODES = { any:[8,1152], v100:[8,1152], a100_80gb:[4,1024], h100:[4,1024], a100:[1,384], gp100:[1,384], l40:[1,768] };
+// credit/cli/_common.py  casper_mem()
+function casperMem(gpus, type){
+  const [maxG, nodeMem] = CASPER_GPU_NODES[type] || CASPER_GPU_NODES.any;
+  const full = Math.floor(Math.floor(nodeMem * 0.95) / 16) * 16;
+  gpus = Math.max(1, gpus|0);
+  if (maxG <= 1) return '64GB';
+  if (gpus >= maxG) return full + 'GB';
+  const mem = 64 + (full - 64) * (gpus - 1) / (maxG - 1);
+  return Math.min(full, Math.ceil(mem / 16) * 16) + 'GB';
+}
+// credit/cli/_common.py  _PBS_QUEUES
+const PBS_QUEUES = { casper:['casper','cpu','gpgpu','gpudev','largemem','vis','htc','rda','l40'], derecho:['main','preempt','develop','cpudev','gpudev'] };
+function queueClusterError(queue, cluster){
+  if (!PBS_QUEUES[cluster]) return '';
+  const name = String(queue).split('@')[0].trim().toLowerCase();
+  if (PBS_QUEUES[cluster].includes(name)) return '';
+  const other = Object.keys(PBS_QUEUES).find(c => c !== cluster && PBS_QUEUES[c].includes(name));
+  if (!other) return '';
+  const cap = s => s[0].toUpperCase() + s.slice(1);
+  return `queue '${name}' is a ${cap(other)} queue, but this job targets ${cluster}.\n${cap(cluster)} queues: ${[...PBS_QUEUES[cluster]].sort().join(', ')}.\nFix the 'queue:' in the config's pbs block, or override it with --queue.`;
+}
+// credit/trainers/preflight.py  estimate_dataloader_memory_gib()
+function memEstimateGiB(cfg){
+  const src = Object.values(cfg.data.source)[0]; const v = src.variables || {};
+  const prog = v.prognostic || {}; const diag = v.diagnostic || {};
+  const nLev = (src.levels || []).length;
+  const ch = (prog.vars_3D||[]).length * nLev + (prog.vars_2D||[]).length + (diag.vars_2D||[]).length;
+  if (!ch) return 0;
+  const bytes = cfg.model.image_height * cfg.model.image_width * ch * 4 * 2;
+  const t = cfg.trainer;
+  return (t.thread_workers ?? 4) * (t.prefetch_factor ?? 4) * (t.train_batch_size ?? 1) * bytes / 2**30;
+}
+// credit/scheduler.py + torch signatures: kwargs each scheduler_type accepts (used by credit check)
+const SCHED_ACCEPTS = {
+  'lambda': null,
+  'plateau': ['mode','factor','patience','threshold','threshold_mode','cooldown','min_lr','eps'],
+  'cosine-annealing': ['T_max','eta_min','last_epoch'],
+  'cosine-annealing-restarts': ['first_cycle_steps','cycle_mult','max_lr','min_lr','warmup_steps','gamma','last_epoch'],
+  'linear-warmup-cosine': ['warmup_steps','total_steps','min_lr','last_epoch'],
+};
+
+/* ---------- datasets & config builder (port of credit/cli/_begin.py) ---------- */
+const DATASETS = [
+  {k:'weatherbench2_era5', d:'WeatherBench2 ERA5 on GCS · 13 pressure levels · 1440×721, 240×121 or 64×32'},
+  {k:'arco_era5', d:'ARCO ERA5 on GCS · 0.25°, 137 model levels'},
+  {k:'local', d:'Your own Zarr / NetCDF files · you give paths and grid'},
+  {k:'gfs', d:'NOAA GFS analyses (realtime initial conditions)'},
+  {k:'gefs', d:'GEFS cube-sphere, remapped with a weight file'},
+  {k:'hrrr', d:'HRRR 3 km CONUS, pressure levels'},
+  {k:'hrrr_nat', d:'HRRR native hybrid levels'},
+  {k:'hrrr_subh', d:'HRRR sub-hourly surface fields'},
+  {k:'mrms', d:'MRMS radar mosaics'},
+  {k:'goes', d:'GOES ABI imagery'},
+];
+const WB2_GRIDS = {'1440x721':[721,1440,[90,-90,721],[0,359.75,1440]], '240x121':[121,240,[-90,90,121],[0,358.5,240]], '64x32':[32,64,[-87.1875,87.1875,32],[0,354.375,64]]};
+const WB2_LEVELS = [50,100,150,200,250,300,400,500,600,700,850,925,1000];
+const VARS3D = ['temperature','u_component_of_wind','v_component_of_wind','specific_humidity','geopotential'];
+const VARS2D = ['surface_pressure','2m_temperature','10m_u_component_of_wind','10m_v_component_of_wind','mean_sea_level_pressure','total_precipitation_6hr'];
+function presetFor(ds, res){
+  if (ds === 'arco_era5') return {dataset_type:ds, level_coord:'hybrid', levels:range(1,137), static:['geopotential_at_surface','land_sea_mask','sea_ice_cover'], timestep:'6h', start:'1979-01-01', end:'2018-12-31', height:721, width:1440, tisr:[[90,-90,721],[0,359.75,1440]]};
+  if (ds === 'weatherbench2_era5'){ const [h,w,lat,lon] = WB2_GRIDS[res] || WB2_GRIDS['240x121']; return {dataset_type:ds, level_coord:'level', levels:[...WB2_LEVELS], static:['geopotential_at_surface','land_sea_mask','sea_ice_cover'], timestep:'6h', start:'1959-01-01', end:'2022-12-31', height:h, width:w, resolution:res, tisr:[lat,lon]}; }
+  return {dataset_type:ds, level_coord:'level', levels:[...WB2_LEVELS], static:[], timestep: ds.startsWith('hrrr') ? '1h' : '6h', start:'2019-01-01', end:'2022-12-31', height: ds.startsWith('hrrr') ? 1059 : 721, width: ds.startsWith('hrrr') ? 1799 : 1440, tisr:null};
+}
+const padTotal = n => (Math.ceil(n / 64) * 64) - n; // approximation of _padding_totals for the preview
+function buildConfig(st){
+  const p = presetFor(st.dataset, st.resolution);
+  const scaler = st.save_loc + '/standard_scaler.json';
+  const variables = { prognostic:{vars_3D:st.vars_3D, vars_2D:st.vars_2D}, static: p.static.length ? {vars_2D:p.static} : null, diagnostic:null };
+  const source = {dataset_type:p.dataset_type, level_coord:p.level_coord, levels:p.levels};
+  if (p.resolution) source.resolution = p.resolution;
+  source.variables = variables;
+  const sources = {ERA5: source};
+  if (p.tisr) sources.SOLAR = {dataset_type:'tisr', num_integration_steps: parseInt(st.timestep) * 360 || 360, lat_spec:p.tisr[0], lon_spec:p.tisr[1], variables:{prognostic:null, diagnostic:null, dynamic_forcing:{vars_2D:['tisr']}, static:null}};
+  const block = (s, e) => ({source:'*data_sources', start_datetime:s, end_datetime:e, timestep:st.timestep, history_len:1, forecast_len:st.forecast_len ?? 1});
+  const data = {source:sources, start_datetime:st.start, end_datetime:st.end, timestep:st.timestep, history_len:1, forecast_len:st.forecast_len ?? 1};
+  const ph = padTotal(p.height), pw = padTotal(p.width);
+  const cfg = {
+    save_loc: st.save_loc, seed: st.seed, data,
+    validation_data: block(st.valid_start, st.valid_end),
+    preblocks:{per_step:{
+      fill_vals:{type:'fill_values', args:{rules:[{search:'nan', fill:0.0}], variables:[]}},
+      scaler:{type:'bridgescaler_transform', args:{scaler_path:scaler, data_types:['input','target'], variables:[], scaler_type:'standard', scaler_params:{channels_last:false}, method:'transform'}},
+      concat:{type:'concat'}}},
+    postblocks:{per_step:{
+      reconstruct:{type:'reconstruct', args:{detach:false}},
+      scaler:{type:'bridgescaler_transform', args:{scaler_path:scaler, variables:[], method:'inverse_transform'}},
+      reconstruct_target:{type:'reconstruct', args:{in_key:'y', out_key:'y_target_processed'}},
+      scaler_target:{type:'bridgescaler_transform', args:{scaler_path:scaler, variables:[], method:'inverse_transform', key:'y_target_processed'}}}},
+    model:{type:st.model, frames:1, image_height:p.height, image_width:p.width, levels:p.levels.length, channels:st.vars_3D.length, surface_channels:st.vars_2D.length,
+      input_only_channels:p.static.length + (p.tisr ? 1 : 0), output_only_channels:0, patch_height:1, patch_width:1, dim:[32,64,128,256], depth:[2,2,8,2],
+      global_window_size:[8,4,2,1], local_window_size:4, interp:true, use_spectral_norm:true, upsample_with_ps:true,
+      padding_conf:{activate:true, mode:'earth', pad_lat:[ph>>1, ph-(ph>>1)], pad_lon:[pw>>1, pw-(pw>>1)]}},
+    loss:{type:'base', args:{training_loss:'mse', var_weighting:'inverse_variance', scaler_path:scaler, normalize_weights:true, include_computed_diagnostics:false, use_latitude_weights:false}},
+    metrics:{type:'combined', args:{metrics:{rmse:{}, r2score:{}, bias:{}}, var_weighting:'inverse_variance', scaler_path:scaler, normalize_weights:true}},
+    trainer:{type:'gen2', parallelism:{data:st.parallelism, tensor:1, domain:1}, activation_checkpoint:st.activation_checkpoint ?? true,
+      load_weights:false, load_optimizer:false, load_scaler:false, load_scheduler:false, learning_rate:st.learning_rate ?? 1e-3, weight_decay:0,
+      train_batch_size:st.batch_size, valid_batch_size:st.batch_size, batches_per_epoch:st.batches_per_epoch, valid_batches_per_epoch:st.batches_per_epoch,
+      start_epoch:0, num_epoch:st.num_epoch, epochs:st.epochs, use_tensorboard:true, use_ema:true, ema_decay:0.9999, use_scheduler:true,
+      scheduler:{...(st.scheduler || {scheduler_type:'linear-warmup-cosine', warmup_steps:1000, total_steps:500000, min_lr:1e-5})},
+      thread_workers:st.thread_workers ?? 4, amp:false, save_metric_vars:true},
+    inference:{run_mode:'batch', mode: st.system === 'local' ? 'none' : 'ddp', save_forecast: st.save_loc + '/rollout',
+      batch_forecast:{forecast_length:'10d', first_init_date:st.valid_start, last_init_date:st.valid_end, init_interval:st.timestep},
+      output:{format:'netcdf', output_interval:null, group_by:'day', variables:null, encoding:{dtype:'float32', zlib:true, complevel:4}}},
+  };
+  if (st.system !== 'local') cfg.pbs = st.pbs;
+  return cfg;
+}
+
+/* ---------- checks (subset of credit/cli/_check.py, same wording) ---------- */
+function runChecks(cfg, ctx = {}){
+  const F = []; const add = (severity, where, message, fix) => F.push({severity, where, message, fix});
+  const src = cfg.data?.source?.ERA5;
+  if (src && !(src.variables.prognostic.vars_3D.length + src.variables.prognostic.vars_2D.length))
+    add('error', 'data.source.ERA5.variables', 'Source defines no variables.');
+  if (!(cfg.data.forecast_len >= 1))
+    add('error', 'data.forecast_len', 'gen2 forecast_len is 1-indexed (1 = single step); 0 is the gen1 convention.', 'forecast_len: 1');
+  const t = cfg.trainer;
+  if (t.epochs != null && t.num_epoch != null && t.num_epoch > t.epochs)
+    add('warning', 'trainer.num_epoch', `num_epoch (${t.num_epoch}) exceeds epochs (${t.epochs}); \`credit submit\` chains jobs from their ratio and would submit a single job.`);
+  if (t.use_scheduler){
+    const {scheduler_type, ...kw} = t.scheduler || {};
+    const acc = SCHED_ACCEPTS[scheduler_type];
+    if (acc){ const unknown = Object.keys(kw).filter(k => !acc.includes(k)).sort();
+      if (unknown.length) add('error', 'trainer.scheduler', `'${scheduler_type}' does not accept [${unknown.map(u=>`'${u}'`).join(', ')}].`, `Accepted: ${acc.filter(a=>a!=='last_epoch').join(', ')}`, ); }
+  }
+  const mem = memEstimateGiB(cfg);
+  if (mem > 24) add('warning', 'trainer.train_batch_size', `DataLoader memory est. ~${mem.toFixed(0)} GiB per rank (workers × prefetch × batch × sample). Consider reducing thread_workers / prefetch_factor or the batch size.`);
+  if (ctx.scalerMissing) add('info', 'preblocks.per_step.scaler.args.scaler_path', 'standard_scaler.json does not exist yet. `credit preprocess` creates it, so its absence before preprocessing is expected.');
+  const pbs = cfg.pbs;
+  if (pbs){
+    if (['casper','gpgpu'].includes(pbs.queue) && !pbs.gpu_type) add('info', 'pbs.gpu_type', 'Unset; Casper jobs will run on any available NVIDIA GPGPU. Set gpu_type (a100_80gb, h100, v100, ...) to pin a specific model.');
+    const q = String(pbs.queue || '').toLowerCase(); const tg = Object.keys(PBS_QUEUES).filter(c => PBS_QUEUES[c].includes(q));
+    if (q && tg.length === 1) add('info', 'pbs.queue', `'${q}' is a ${tg[0][0].toUpperCase()+tg[0].slice(1)} queue; \`credit submit --cluster ${tg[0]}\` is the matching target.`);
+  }
+  return F;
+}
+const sevKey = s => ({error:'e', warning:'w', info:'i'})[s];
+
+/* ---------- YAML emitter with per-line config paths ---------- */
+const SECTION_COMMENTS = {save_loc:'Experiment output and reproducibility', data:'Training data', validation_data:'Validation data', preblocks:'Preprocessing blocks', postblocks:'Postprocessing blocks', model:'Model architecture', loss:'Training loss', metrics:'Evaluation metrics', trainer:'Trainer and optimization', inference:'Inference and rollout', pbs:'Batch submission settings'};
+function scalar(v){
+  if (v === null || v === undefined) return 'null';
+  if (Array.isArray(v)){
+    if (v.length > 16 && v.every(x => typeof x === 'number')) return `[${v.slice(0,3).join(', ')}, …, ${v[v.length-1]}]  # ${v.length} values`;
+    return '[' + v.map(scalar).join(', ') + ']';
+  }
+  if (typeof v === 'object') return '{' + Object.entries(v).map(([k,x]) => k + ': ' + scalar(x)).join(', ') + '}';
+  if (typeof v === 'string'){ if (v.startsWith('*')) return v; return /^[A-Za-z_$~\/.][\w.\/$~-]*$/.test(v) && !/^(true|false|null|yes|no|on|off)$/i.test(v) ? v : JSON.stringify(v); }
+  if (typeof v === 'number' && !Number.isInteger(v) && Math.abs(v) < 1e-3) return v.toExponential(1).replace('e-', 'e-');
+  return String(v);
+}
+function yamlLines(obj, path = [], depth = 0, out = []){
+  for (const [k, v] of Object.entries(obj)){
+    const p = [...path, k];
+    if (depth === 0 && SECTION_COMMENTS[k]) out.push({comment:`# ---- ${SECTION_COMMENTS[k]} ----`, path:''});
+    const anchor = (depth === 1 && k === 'source' && path[0] === 'data') ? ' &data_sources' : '';
+    if (v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length){
+      out.push({depth, key:k, val:anchor ? anchor.trim() : null, path:p.join('.')});
+      yamlLines(v, p, depth + 1, out);
+    } else out.push({depth, key:k, val:scalar(v), path:p.join('.')});
+  }
+  return out;
+}
+function hlVal(v){
+  if (v == null) return '';
+  const hashIdx = v.indexOf('  # ');
+  let main = hashIdx >= 0 ? v.slice(0, hashIdx) : v, com = hashIdx >= 0 ? v.slice(hashIdx) : '';
+  let h;
+  if (/^&|^\*/.test(main)) h = `<span class="yc">${esc(main)}</span>`;
+  else if (/^-?[\d.]+(e-?\d+)?$/.test(main) || /^(true|false|null)$/.test(main)) h = `<span class="yn">${esc(main)}</span>`;
+  else if (/^["\[{]/.test(main)) h = esc(main).replace(/(&quot;[^&]*?&quot;)/g, '<span class="ys">$1</span>');
+  else h = `<span class="ys">${esc(main)}</span>`;
+  return h + (com ? `<span class="yc">${esc(com)}</span>` : '');
+}
+function yamlHTML(cfg, {findings = [], focus = null, only = null} = {}){
+  let lines = yamlLines(cfg);
+  if (only) lines = lines.filter(l => l.path === only || l.path.startsWith(only + '.'));
+  const byPath = {}; findings.forEach(f => { const s = sevKey(f.severity); if (!byPath[f.where] || 'eiw'.indexOf(s) < 'eiw'.indexOf(byPath[f.where])) byPath[f.where] = s; });
+  return lines.map((l, i) => {
+    if (l.comment) return `<div class="yl"><span class="ln">${i+1}</span><span class="yc">${esc(l.comment)}</span></div>`;
+    const cls = byPath[l.path] || '';
+    const hit = focus && (l.path === focus || l.path.startsWith(focus + '.')) ? ' hit' : '';
+    return `<div class="yl ${cls}${hit}" data-path="${esc(l.path)}"><span class="ln">${i+1}</span><span>${'  '.repeat(l.depth)}<span class="yk">${esc(l.key)}</span>:${l.val ? ' ' + hlVal(l.val) : ''}</span></div>`;
+  }).join('');
+}
+
+/* ---------- example experiments ---------- */
+const BASE_STATE = {system:'derecho', dataset:'weatherbench2_era5', resolution:'240x121', start:'1979-01-01', end:'2017-12-31', valid_start:'2018-01-01', valid_end:'2018-12-31', timestep:'6h',
+  vars_3D:['temperature','u_component_of_wind','v_component_of_wind','specific_humidity'], vars_2D:['surface_pressure','2m_temperature'], batch_size:8, batches_per_epoch:1000, parallelism:'ddp', model:'wxformer', seed:3141, epochs:100, num_epoch:10};
+const RUNS = [
+  { id:'wxf', name:'wxformer_1deg_v3', status:'run', label:'Training', detail:'Epoch 34 of 100 · job 4 of 10', where:'Derecho', res:'2 nodes × 4 A100', data:'WB2 ERA5 · 240×121', life:['done','done','done','active','todo','todo'],
+    epoch:34, epochs:100, perJob:10, seed:11, jobBase:4815021, server:'desched1', updated:'3 min ago',
+    state:{...BASE_STATE, save_loc:'/glade/derecho/scratch/$USER/wxformer_1deg_v3', pbs:{conda:'credit-derecho', project:'NAML0001', job_name:'wxformer_1deg_v3', walltime:'12:00:00', nodes:2, ncpus:64, ngpus:4, mem:'480GB', queue:'main'}} },
+  { id:'cf', name:'crossformer_025deg_ft', status:'queue', label:'Queued', detail:'Job 1 of 8 · 1 h 12 min in queue', where:'Casper', res:'1 node × 4 H100', data:'ARCO ERA5 · 1440×721', life:['done','done','done','wait','todo','todo'],
+    epoch:0, epochs:40, perJob:5, seed:5, jobBase:2207714, server:'casper-pbs', updated:'1 h ago',
+    state:{...BASE_STATE, dataset:'arco_era5', model:'crossformer', vars_2D:['surface_pressure','2m_temperature','10m_u_component_of_wind','10m_v_component_of_wind'], batch_size:1, batches_per_epoch:2000, epochs:40, num_epoch:5, save_loc:'/glade/derecho/scratch/$USER/crossformer_025deg_ft', pbs:{conda:'credit-casper', project:'NAML0001', job_name:'crossformer_025deg_ft', walltime:'12:00:00', nodes:1, ncpus:8, ngpus:4, mem:'128GB', queue:'casper', gpu_type:'h100'}} },
+  { id:'hrrr', name:'hrrr_conus_unet', status:'fail', label:'Stopped', detail:'Job 2 of 6 hit its 12 h walltime', where:'Derecho', res:'1 node × 4 A100', data:'HRRR · CONUS 3 km', life:['done','done','done','fail','todo','todo'],
+    epoch:19, epochs:60, perJob:10, seed:9, jobBase:4809377, server:'desched1', updated:'yesterday',
+    state:{...BASE_STATE, dataset:'hrrr', model:'unet', timestep:'1h', batch_size:4, epochs:60, num_epoch:10, save_loc:'/glade/derecho/scratch/$USER/hrrr_conus_unet', pbs:{conda:'credit-derecho', project:'NAML0001', job_name:'hrrr_conus_unet', walltime:'12:00:00', nodes:1, ncpus:64, ngpus:4, mem:'480GB', queue:'main'}} },
+  { id:'fuxi', name:'fuxi_6h_baseline', status:'done', label:'Scored', detail:'100 epochs · 2020 rollout scored', where:'Derecho', res:'4 nodes × 4 A100', data:'ARCO ERA5 · 1440×721', life:['done','done','done','done','done','done'],
+    epoch:100, epochs:100, perJob:20, seed:3, jobBase:4766120, server:'desched1', updated:'Oct 9',
+    state:{...BASE_STATE, dataset:'arco_era5', model:'fuxi', batch_size:1, save_loc:'/glade/derecho/scratch/$USER/fuxi_6h_baseline', num_epoch:20, pbs:{conda:'credit-derecho', project:'NAML0001', job_name:'fuxi_6h_baseline', walltime:'12:00:00', nodes:4, ncpus:64, ngpus:4, mem:'480GB', queue:'main'}} },
+  { id:'new', name:'credit_exp_2026-10-20T1412', status:'todo', label:'Needs preprocess', detail:'Scaler JSON not fitted yet', where:'Casper', res:'1 node × 1 GPU', data:'WB2 ERA5 · 64×32', life:['done','done','active','todo','todo','todo'],
+    epoch:0, epochs:2, perJob:2, seed:1, jobBase:0, server:'casper-pbs', updated:'just now',
+    state:{...BASE_STATE, resolution:'64x32', batch_size:4, batches_per_epoch:5, epochs:2, num_epoch:2, save_loc:'/glade/derecho/scratch/$USER/credit_exp_2026-10-20T1412', pbs:{conda:'credit-casper', project:'NAML0001', job_name:'credit_exp_2026-10-20T1412', walltime:'12:00:00', nodes:1, ncpus:8, ngpus:1, mem:'128GB', queue:'casper'}} },
+];
+RUNS.forEach(r => { r.cfg = buildConfig(r.state); r.cfgPath = `/glade/work/$USER/configs/${r.name}.yml`; });
+const runById = id => RUNS.find(r => r.id === id);
+
+function lossSeries(r){
+  const g = rng(r.seed); const n = r.status === 'queue' || r.status === 'todo' ? 0 : r.epoch;
+  const train = [], valid = [], rmse = [], lr = [];
+  for (let e = 1; e <= n; e++){
+    const base = 0.33 + 2.1 * Math.exp(-e / 6.5) + 0.12 * Math.exp(-e / 45);
+    train.push(base * (1 + (g() - .5) * .035));
+    valid.push((base * 1.07 + 0.025) * (1 + (g() - .5) * .05));
+    rmse.push(Math.sqrt(valid[valid.length-1]) * (1 + (g() - .5) * .02));
+    const warm = Math.min(1, e / 3); lr.push(1e-3 * warm * (0.01 + 0.99 * 0.5 * (1 + Math.cos(Math.PI * e / r.epochs))));
+  }
+  return {train, valid, rmse, lr};
+}
+RUNS.forEach(r => r.series = lossSeries(r));
+
+/* ---------- app state ---------- */
+const S = {
+  mode: 'proto', view: 'run', runId: 'wxf', tab: 'monitor', drawer: false, metric: 'loss', logY: false,
+  cfgSection: 'trainer', toast: null, results: {field:'2m_temperature', lead:20},
+  launch: null, wiz: null, askLog: {},
+};
+function freshLaunch(r){
+  const pbs = r.cfg.pbs || {};
+  const target = r.where === 'Casper' ? 'casper' : 'derecho';
+  return {target, mode: r.status === 'todo' ? 'preprocess' : 'train', gpus: pbs.ngpus || 4, nodes: pbs.nodes || 1, gpuType: pbs.gpu_type || 'any', walltime: pbs.walltime || '12:00:00',
+    account: pbs.project || 'NAML0001', queue: pbs.queue || (target === 'casper' ? 'casper' : 'main'), launcher:'mpiexec', reload: r.status === 'fail', jobs:1, initTime:'2024-01-15T00', steps:40, confirm:false};
+}
+function freshWiz(){
+  return {step:0, start:'guided', system:'derecho',
+    state:{...BASE_STATE, resolution:'240x121', epochs:2, num_epoch:2, batch_size:4, batches_per_epoch:5, seed:3141,
+      save_loc:'/glade/derecho/scratch/$USER/credit_exp_2026-10-20T1530', experiment:'credit_exp_2026-10-20T1530',
+      pbs:{conda:'credit-derecho', project:'NAML0001', job_name:'credit_exp_2026-10-20T1530', walltime:'12:00:00', nodes:1, ncpus:64, ngpus:4, mem:'480GB', queue:'main'}}};
+}
+S.launch = freshLaunch(runById('wxf'));
+S.wiz = freshWiz();
+try { const m = store.get('studio-mode'); if (m === 'notes') S.mode = 'notes'; } catch(e){}
+
+/* =====================================================================
+   Rendering
+   ===================================================================== */
+const app = document.getElementById('app');
+function render(){
+  app.innerHTML = topbar() + (S.mode === 'notes' ? notesView() : shellView()) + (S.drawer && S.mode !== 'notes' ? drawerView() : '') + (S.toast ? `<div class="toast" role="status">${S.toast}</div>` : '');
+  afterRender();
+}
+function refreshRegions(){
+  document.querySelectorAll('[data-region]').forEach(el => { const fn = REGIONS[el.dataset.region]; if (fn) el.innerHTML = fn(); });
+  afterRender();
+}
+function topbar(){
+  return `<header class="topbar gutter">
+    <div class="brand"><span class="globe" aria-hidden="true"></span>CREDIT Studio <small>credit ui</small></div>
+    <span class="proto-tag">PROTOTYPE · EXAMPLE DATA</span>
+    <div class="host" title="Where credit ui is running"><span class="dot"></span><b>derecho6</b> login node · conda <span class="mono">credit-derecho</span> · Python 3.13</div>
+    <div class="spacer"></div>
+    <div class="seg" role="group" aria-label="View">
+      <button data-act="mode" data-v="proto" aria-pressed="${S.mode==='proto'}">Prototype</button>
+      <button data-act="mode" data-v="notes" aria-pressed="${S.mode==='notes'}">Design notes</button>
+    </div>
+    ${S.mode === 'proto' ? `<button class="btn" data-act="drawer">Ask CREDIT</button>` : ''}
+  </header>`;
+}
+function shellView(){
+  return `<div class="shell gutter">${railView()}<main class="work">${S.view === 'new' ? wizardView() : S.view === 'all' ? allView() : runView()}</main></div>`;
+}
+function railView(){
+  return `<nav class="rail" aria-label="Experiments">
+    <button class="btn primary" data-act="new">New experiment</button>
+    <div class="panel-h" style="margin:4px 2px 0"><span class="eyebrow">Experiments</span><button class="btn ghost small" data-act="all">View all</button></div>
+    <div class="rail-list">${RUNS.map(r => `
+      <button class="rail-item" data-act="run" data-id="${r.id}" aria-current="${S.view==='run' && S.runId===r.id}">
+        <span class="sdot ${r.status}" aria-hidden="true"></span><span class="nm">${esc(r.name)}</span>
+        <span class="sub">${esc(r.label)} · ${esc(r.where)}</span>
+      </button>`).join('')}</div>
+    <div class="rail-foot"><span>Found by scanning for <code>training_log.csv</code> and <code>model.yml</code> under:</span><code>/glade/derecho/scratch/$USER</code><code>/glade/work/$USER/configs</code></div>
+  </nav>`;
+}
+function pill(r){ return `<span class="pill ${r.status}">${esc(r.label)}</span>`; }
+function allView(){
+  return `<div class="xhead"><div><span class="eyebrow">All experiments</span><h1 style="font-family:var(--f-display);font-stretch:85%;font-size:24px">5 experiments, 1 needs you</h1></div><span class="cli">qstat -u $USER  ·  tail training_log.csv  ·  ls $SCRATCH</span></div>
+  <div class="panel tbl-wrap"><table>
+    <thead><tr><th>Experiment</th><th>Status</th><th>Progress</th><th>Valid loss</th><th>Where</th><th>Data</th><th class="r">Updated</th></tr></thead>
+    <tbody>${RUNS.map(r => { const v = r.series.valid; return `<tr class="click" data-act="run" data-id="${r.id}">
+      <td class="mono">${esc(r.name)}</td><td>${pill(r)}<div class="faint" style="font-size:12px;margin-top:3px">${esc(r.detail)}</div></td>
+      <td style="min-width:110px"><span class="num">${r.epoch}/${r.epochs}</span><div class="bar"><i style="width:${(100*r.epoch/r.epochs).toFixed(0)}%"></i></div></td>
+      <td>${v.length ? sparkline(v) + ` <span class="num mono">${v[v.length-1].toFixed(3)}</span>` : '<span class="faint">—</span>'}</td>
+      <td>${esc(r.where)}<div class="faint" style="font-size:12px">${esc(r.res)}</div></td><td>${esc(r.data)}</td><td class="r faint">${esc(r.updated)}</td></tr>`; }).join('')}</tbody>
+  </table></div>`;
+}
+function sparkline(vals){
+  const w = 84, h = 22, mn = Math.min(...vals), mx = Math.max(...vals);
+  const pts = vals.map((v, i) => `${(i / Math.max(1, vals.length - 1) * (w - 4) + 2).toFixed(1)},${(h - 3 - (v - mn) / (mx - mn || 1) * (h - 6)).toFixed(1)}`);
+  const last = pts[pts.length - 1].split(',');
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="vertical-align:middle" aria-hidden="true"><polyline points="${pts.join(' ')}" fill="none" stroke="var(--s2)" stroke-width="1.5"/><circle cx="${last[0]}" cy="${last[1]}" r="2.5" fill="var(--s2)"/></svg>`;
+}
+
+/* ---------- experiment view ---------- */
+function runView(){
+  const r = runById(S.runId);
+  const F = runChecks(r.cfg, {scalerMissing: r.status === 'todo'});
+  const nE = F.filter(f => f.severity === 'error').length, nW = F.filter(f => f.severity === 'warning').length;
+  const tabs = [['monitor','Monitor'],['config','Config'],['launch','Launch'],['results','Results'],['files','Files']];
+  return `<div class="xhead">
+      <div style="min-width:0;display:flex;flex-direction:column;gap:6px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><h1>${esc(r.name)}</h1>${pill(r)}</div>
+      <div class="meta"><span>save_loc <code>${esc(r.state.save_loc)}</code></span><span>config <code>${esc(r.cfgPath)}</code></span><span>${esc(r.cfg.model.type)} · ${esc(r.data)} · gen2</span></div></div>
+    </div>
+    <div class="life" role="list" aria-label="Experiment lifecycle">${STAGES.map((s, i) => `<div class="stage ${r.life[i]}" role="listitem" title="${esc(s.cmd)}">
+      <span class="st"><span class="ic">${r.life[i]==='done' ? '✓' : r.life[i]==='fail' ? '!' : ''}</span>${s.name}</span><span class="cmd">${s.cmd}</span></div>`).join('')}</div>
+    <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button class="tab" role="tab" data-act="tab" data-v="${k}" aria-selected="${S.tab===k}">${l}${k==='config' && (nE+nW) ? ` <span class="badge ${nE?'err':'warn'}">${nE+nW}</span>` : ''}</button>`).join('')}</div>
+    ${S.tab === 'monitor' ? monitorTab(r) : S.tab === 'config' ? configTab(r) : S.tab === 'launch' ? launchTab(r) : S.tab === 'results' ? resultsTab(r) : filesTab(r)}`;
+}
+function cli(cmd){ return `<span class="cli"><span>${esc(cmd)}</span><button data-act="copy" data-v="${esc(cmd)}">Copy</button></span>`; }
+
+/* ----- Monitor ----- */
+function monitorTab(r){
+  if (r.status === 'todo') return `<div class="banner info"><div class="bx"><h2>Next: fit the normalization scalers</h2>
+      <p style="margin:0">This config was created by <span class="mono">credit begin</span> and passes <span class="mono">credit check</span>. Training needs <span class="mono">standard_scaler.json</span>, which <span class="mono">credit preprocess</span> fits from the training period (1979–2017) and writes to save_loc.</p>
+      <div class="acts"><button class="btn primary" data-act="goLaunch" data-mode="preprocess">Set up preprocessing job</button>${cli(`credit submit --cluster casper --mode preprocess -c ${r.cfgPath}`)}</div></div></div>
+    <div class="empty"><b style="color:var(--fg)">No training output yet</b><span>Loss curves, the job chain and live logs appear here once training starts and <span class="mono">training_log.csv</span> exists.</span></div>`;
+  if (r.status === 'queue') return `<div class="banner warn"><div class="bx"><h2>Job 1 of 8 is waiting in the casper queue</h2>
+      <p style="margin:0">Queued for 1 h 12 min, asking for 4 × H100. PBS does not estimate a start time for this queue. Jobs 2–8 are held until the job before them finishes (afterok). Nothing has been written to save_loc yet.</p>
+      <div class="acts"><button class="btn" data-act="goLaunch">Change resources</button><button class="btn" data-act="toast" data-v="Prototype: this would run qdel on all 8 jobs after you confirm.">Cancel chain</button>${cli('qstat -f -F json 2207714.casper-pbs')}</div></div></div>
+    ${chainPanel(r)}`;
+  const s = r.series, n = s.valid.length, last = s.valid[n-1], prev = s.valid[n-2];
+  const best = Math.min(...s.valid), bestEp = s.valid.indexOf(best) + 1;
+  const job = Math.ceil(r.epoch / r.perJob) + (r.status === 'run' ? (r.epoch % r.perJob === 0 ? 1 : 0) : 0);
+  const nJobs = Math.ceil(r.epochs / r.perJob);
+  const banner = r.status === 'fail' ? `<div class="banner err"><div class="bx"><h2>Job 2 of 6 stopped: walltime exceeded</h2>
+      <p style="margin:0">PBS ended <span class="mono">${r.jobBase+1}.${r.server}</span> at 12:00:00 during epoch 20. The last checkpoint is from epoch 19. Jobs 3–6 were removed because each depended on the one before it (afterok).</p>
+      <div class="acts"><button class="btn primary" data-act="goLaunch" data-reload="1">Resume from epoch 19</button>${cli(`credit submit --cluster derecho -c ${r.cfgPath} --reload`)}<button class="btn ghost small" data-act="drawer">Ask why</button></div></div></div>`
+    : r.status === 'done' ? `<div class="banner ok"><div class="bx"><h2>Training finished and the 2020 rollout is scored</h2><p style="margin:0">Best validation loss at epoch ${bestEp}. Forecasts are in <span class="mono">rollout/</span>; WeatherBench2 scores are on the Results tab.</p></div></div>` : '';
+  const live = r.status === 'run' ? `<div class="kpi"><span class="eyebrow">Epoch 35 in progress</span><span class="v num">41<small>%</small></span><div class="bar"><i style="width:41%"></i></div><span class="d">412 / 1000 batches · about 6 min left</span></div>` : `<div class="kpi"><span class="eyebrow">Best checkpoint</span><span class="v num">${bestEp}</span><span class="d">best_checkpoint.pt · valid_loss ${best.toFixed(3)}</span></div>`;
+  return `${banner}
+    <div class="kpis">
+      <div class="kpi"><span class="eyebrow">Epoch</span><span class="v num">${r.epoch}<small> / ${r.epochs}</small></span><div class="bar"><i style="width:${100*r.epoch/r.epochs}%"></i></div><span class="d">${r.perJob} epochs per job</span></div>
+      <div class="kpi"><span class="eyebrow">Validation loss</span><span class="v num">${last.toFixed(3)}</span><span class="d ${last < prev ? 'good' : ''}">${last < prev ? '▼' : '▲'} ${Math.abs(100*(last-prev)/prev).toFixed(1)}% vs epoch ${r.epoch-1}</span></div>
+      <div class="kpi"><span class="eyebrow">Job</span><span class="v num">${Math.min(job, nJobs)}<small> / ${nJobs}</small></span><span class="d">${r.status==='run' ? 'walltime 07:12 of 12:00' : r.status==='fail' ? 'stopped at walltime' : 'all jobs done'}</span></div>
+      ${live}
+    </div>
+    <div class="grid2">
+      <div class="panel chart"><div class="panel-h"><h2>Loss by epoch</h2>
+        <div class="seg" role="group" aria-label="Column">${[['loss','loss'],['rmse','rmse'],['lr','lr']].map(([k,l]) => `<button data-act="metric" data-v="${k}" aria-pressed="${S.metric===k}">${l}</button>`).join('')}</div></div>
+        <div data-region="chart">${lossChart(r)}</div>
+        <div class="panel-h" style="margin:8px 0 0"><div class="legend">${S.metric==='lr' ? '<span><i style="background:var(--s3)"></i>lr</span>' : `<span><i style="background:var(--s1)"></i>train_${S.metric}</span><span><i style="background:var(--s2)"></i>valid_${S.metric}</span>`}</div>
+        <span class="src">from <code>training_log.csv</code>, rewritten each epoch</span></div>
+      </div>
+      <div class="panel"><div class="panel-h"><h2>Per-variable RMSE</h2><span class="src">epoch ${r.epoch}</span></div>${varTable(r)}
+        <p class="src" style="margin:10px 0 0">Columns like <code>valid_rmse/ERA5/prognostic/3d/temperature</code>, written when <code>trainer.save_metric_vars</code> is true.</p></div>
+    </div>
+    ${chainPanel(r)}
+    <div class="panel"><div class="panel-h"><h2>Live log</h2><span class="src"><code>logs/${esc(r.name)}.o${r.jobBase + Math.min(job,nJobs) - 1}</code> · PBS writes it as the job runs (<code>-k eod</code>)</span></div>${logTail(r)}</div>`;
+}
+function lossChart(r){
+  const s = r.series; const W = 640, H = 250, L = 48, R = 14, T = 12, B = 30;
+  let a, b, label;
+  if (S.metric === 'lr'){ a = s.lr; b = null; } else if (S.metric === 'rmse'){ a = s.rmse.map(v => v*.96); b = s.rmse; } else { a = s.train; b = s.valid; }
+  const all = b ? a.concat(b) : a; const n = a.length;
+  let mn = 0, mx = Math.max(...all) * 1.05;
+  if (S.metric === 'lr'){ mx = 1.1e-3; }
+  const x = i => L + (i / Math.max(1, r.epochs - 1)) * (W - L - R);
+  const y = v => T + (1 - (v - mn) / (mx - mn)) * (H - T - B);
+  const ticks = []; const step = S.metric === 'lr' ? 2.5e-4 : mx > 2 ? 0.5 : mx > 1 ? 0.25 : 0.1;
+  for (let v = 0; v <= mx + 1e-12; v += step) ticks.push(v);
+  const fmt = v => S.metric === 'lr' ? (v === 0 ? '0' : (v*1e3).toFixed(2) + 'e-3') : v.toFixed(step < .25 ? 1 : 2);
+  const xstep = r.epochs >= 50 ? 20 : 10; const xt = [1]; for (let e = xstep; e <= r.epochs; e += xstep) xt.push(e);
+  const path = arr => arr.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
+  const area = `${path(a)}L${x(n-1).toFixed(1)},${y(0)}L${x(0)},${y(0)}Z`;
+  let bestMark = '';
+  if (b && S.metric === 'loss'){ const bv = Math.min(...b), bi = b.indexOf(bv); bestMark = `<line class="best" x1="${x(bi)}" x2="${x(bi)}" y1="${T}" y2="${H-B}"/><text class="bestl" x="${Math.min(x(bi)+5, W-R-70)}" y="${T+12}">best · epoch ${bi+1}</text>`; }
+  const futureX = x(n - 1);
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${S.metric} by epoch">
+    ${ticks.map(v => `<line class="gl" x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}"/><text class="ax" x="${L-6}" y="${y(v)+4}" text-anchor="end">${fmt(v)}</text>`).join('')}
+    ${xt.map(e => `<text class="ax" x="${x(e-1)}" y="${H-10}" text-anchor="middle">${e}</text>`).join('')}
+    ${n < r.epochs ? `<rect x="${futureX}" y="${T}" width="${W-R-futureX}" height="${H-T-B}" fill="var(--sunk)" opacity=".6"/><text class="ax" x="${(futureX + W - R)/2}" y="${(H-B+T)/2}" text-anchor="middle">epochs ${n+1}–${r.epochs} not run yet</text>` : ''}
+    ${S.metric !== 'lr' ? `<path class="a1" d="${area}"/>` : ''}
+    <path class="${S.metric==='lr' ? 'l3' : 'l1'}" d="${path(a)}"/>
+    ${b ? `<path class="l2" d="${path(b)}"/><circle class="pt2" cx="${x(n-1)}" cy="${y(b[n-1])}" r="4"/>` : ''}
+    <circle class="pt1" cx="${x(n-1)}" cy="${y(a[n-1])}" r="3.5"/>
+    ${bestMark}
+  </svg>`;
+}
+const VAR_ROWS = [
+  {v:'Z500', key:'ERA5/prognostic/3d/geopotential (500 hPa)', unit:'m²/s²', base:24.6},
+  {v:'T850', key:'ERA5/prognostic/3d/temperature (850 hPa)', unit:'K', base:0.46},
+  {v:'U250', key:'ERA5/prognostic/3d/u_component_of_wind (250 hPa)', unit:'m/s', base:1.62},
+  {v:'Q700', key:'ERA5/prognostic/3d/specific_humidity (700 hPa)', unit:'g/kg', base:0.41},
+  {v:'2T', key:'ERA5/prognostic/2d/2m_temperature', unit:'K', base:0.58},
+  {v:'SP', key:'ERA5/prognostic/2d/surface_pressure', unit:'Pa', base:61},
+];
+function varTable(r){
+  const g = rng(r.seed + 7); const n = r.series.valid.length;
+  return `<div class="tbl-wrap"><table><thead><tr><th>Var</th><th class="r">RMSE</th><th>Trend</th></tr></thead><tbody>${VAR_ROWS.map(row => {
+    const series = r.series.valid.map((v, i) => row.base * (0.8 + 0.2 * v / r.series.valid[n-1]) * (1 + (g()-.5)*.03));
+    const last = series[n-1];
+    return `<tr title="valid_rmse/${esc(row.key)}"><td><b>${row.v}</b> <span class="faint" style="font-size:11.5px">${row.unit}</span></td><td class="r num mono">${last < 10 ? last.toFixed(2) : last.toFixed(1)}</td><td>${sparkline(series.slice(-30))}</td></tr>`;
+  }).join('')}</tbody></table></div>`;
+}
+function chainPanel(r){
+  const nJobs = Math.ceil(r.epochs / r.perJob);
+  const cur = Math.ceil(r.epoch / r.perJob) + (r.status === 'run' && r.epoch % r.perJob === 0 ? 1 : 0);
+  const jobs = range(1, nJobs).map(i => {
+    let st, note;
+    if (r.status === 'done') { st = 'done'; note = 'exit 0'; }
+    else if (r.status === 'queue') { st = i === 1 ? 'queue' : 'held'; note = i === 1 ? 'queued' : 'held · afterok'; }
+    else if (r.status === 'fail') { st = i === 1 ? 'done' : i === 2 ? 'fail' : 'cancel'; note = i === 1 ? 'exit 0' : i === 2 ? 'walltime' : 'removed'; }
+    else { st = i < cur ? 'done' : i === cur ? 'run' : 'held'; note = i < cur ? 'exit 0' : i === cur ? 'running 07:12' : 'held · afterok'; }
+    const e0 = (i - 1) * r.perJob + 1, e1 = Math.min(i * r.perJob, r.epochs);
+    return `<div class="job ${st}" title="epochs ${e0}–${e1}"><b>Job ${i}</b><span>${r.jobBase + i - 1}</span><span>${note}</span></div>`;
+  });
+  return `<div class="panel"><div class="panel-h"><h2>Job chain</h2><span class="src">${nJobs} jobs = ${r.epochs} epochs ÷ ${r.perJob} per job · from the jobs ledger in save_loc (proposed)</span></div>
+    <div class="chain-wrap"><div class="chain">${jobs.join('')}</div></div></div>`;
+}
+function logTail(r){
+  const ep = r.epoch;
+  const lines = r.status === 'fail' ? [
+    ['lvl','INFO:credit.trainers.base_trainer:Beginning epoch 20'],
+    ['tq','Epoch: 20 train_loss: 0.6412 train_rmse: 0.7921 lr: 0.000871:  88%|████████▊ | 877/1000 [1:41:07<14:10,  6.92s/it]'],
+    ['ts','=>> PBS: job killed: walltime 43231 exceeded limit 43200'],
+  ] : r.status === 'done' ? [
+    ['lvl',`INFO:credit.trainers.base_trainer:Epoch 100 valid metrics valid_loss: ${r.series.valid[99].toFixed(4)} valid_rmse: ${r.series.rmse[99].toFixed(4)}`],
+    ['lvl',`INFO:credit.trainers.base_trainer:Saving checkpoint to ${r.state.save_loc}/checkpoint.pt`],
+    ['lvl','INFO:credit.trainers.base_trainer:Training complete.'],
+  ] : [
+    ['lvl',`INFO:credit.trainers.base_trainer:Epoch ${ep} valid metrics valid_loss: ${r.series.valid[ep-1].toFixed(4)} valid_rmse: ${r.series.rmse[ep-1].toFixed(4)} valid_r2score: 0.9712`],
+    ['lvl',`INFO:credit.trainers.base_trainer:Saving checkpoint to ${r.state.save_loc}/checkpoint.pt`],
+    ['lvl',`INFO:credit.trainers.base_trainer:Beginning epoch ${ep+1}`],
+    ['tq',`Epoch: ${ep+1} train_loss: ${(r.series.train[ep-1]*.99).toFixed(4)} train_rmse: ${(r.series.rmse[ep-1]*.97).toFixed(4)} lr: ${(r.series.lr[ep-1]*1e3).toFixed(3)}e-3:  41%|████      | 412/1000 [04:21<06:12,  1.58it/s]`],
+  ];
+  return `<div class="code log"><pre>${lines.map(([c, t]) => `<span class="${c}">${esc(t)}</span>`).join('\n')}</pre></div>
+    <p class="src" style="margin:8px 0 0">The progress bar is tqdm output from <code>trainer_gen2.py</code>. The server parses <code>412/1000 [04:21&lt;06:12]</code> to fill "Epoch 35 in progress" above.</p>`;
+}
+
+/* ----- Config ----- */
+const SECTIONS = ['save_loc','data','validation_data','preblocks','postblocks','model','loss','metrics','trainer','inference','pbs'];
+function configTab(r){
+  return `<div class="cfg">
+    <nav class="secnav" aria-label="Config sections" data-region="secnav">${secNav(r)}</nav>
+    <div class="form" data-form="cfg">${sectionForm(r)}</div>
+    <div class="cfg-yaml" style="display:flex;flex-direction:column;gap:10px;min-width:0">
+      <div class="panel" style="padding:12px 14px"><div class="panel-h" style="margin-bottom:8px"><h2>credit check</h2><span data-region="checkSummary">${checkSummary(r)}</span></div><div data-region="findings">${findingsList(r)}</div></div>
+      <div class="panel-h" style="margin:0"><span class="eyebrow">YAML · ${esc(S.cfgSection)}</span><span class="src">saved with comments and anchors kept (ruamel.yaml)</span></div>
+      <div class="code" style="max-height:440px" data-region="yaml">${yamlHTML(r.cfg, {findings: runChecks(r.cfg, {scalerMissing: r.status==='todo'}), only: S.cfgSection, focus: null})}</div>
+    </div></div>`;
+}
+function cfgFindings(r){ return runChecks(r.cfg, {scalerMissing: r.status === 'todo'}); }
+function secNav(r){
+  const F = cfgFindings(r);
+  return SECTIONS.map(s => { const fs = F.filter(f => f.where === s || f.where.startsWith(s + '.')); const e = fs.filter(f=>f.severity==='error').length, w = fs.filter(f=>f.severity==='warning').length, i = fs.length - e - w;
+    return `<button data-act="sec" data-v="${s}" aria-current="${S.cfgSection===s}"><span>${s}</span>${e ? `<span class="badge err">${e}</span>` : w ? `<span class="badge warn">${w}</span>` : i ? `<span class="badge info">${i}</span>` : ''}</button>`; }).join('');
+}
+function checkSummary(r){
+  const F = cfgFindings(r); const e = F.filter(f=>f.severity==='error').length, w = F.filter(f=>f.severity==='warning').length;
+  return e ? `<span class="pill fail">FAIL · ${e} error${e>1?'s':''}, ${w} warning${w!==1?'s':''}</span>` : `<span class="pill done">OK · ${w} warning${w!==1?'s':''}</span>`;
+}
+function findingsList(r){
+  const F = cfgFindings(r).sort((a, b) => 'ewi'.indexOf(sevKey(a.severity)) - 'ewi'.indexOf(sevKey(b.severity)));
+  if (!F.length) return `<div class="allclear">✓ Everything resolves. No problems found.</div>`;
+  return `<div class="finds">${F.map((f, i) => `<div class="find ${f.severity}"><span class="sev">${f.severity.toUpperCase()}</span><button class="where btn ghost small" style="justify-content:flex-start;padding:0;font-family:var(--f-mono)" data-act="goto" data-v="${esc(f.where)}">${esc(f.where)}</button>
+    <div class="msg">${esc(f.message)}</div>${f.fix ? `<div class="fix"><span class="faint" style="font-size:12px">fix</span><code>${esc(f.fix)}</code>${fixable(f) ? `<button class="btn small" data-act="applyfix" data-v="${esc(f.where)}">Apply</button>` : ''}</div>` : ''}</div>`).join('')}</div>
+    <p class="src" style="margin:10px 0 0">Static checks run in-process on every change. <code>--deep</code> builds the model on CPU, so it runs in the background.</p>`;
+}
+const fixable = f => f.where === 'trainer.scheduler' || f.where === 'data.forecast_len';
+function fieldMsg(r, path){
+  const fs = cfgFindings(r).filter(f => f.where === path);
+  return fs.map(f => `<div class="fmsg ${sevKey(f.severity)}"><span>${esc(f.message)}</span>${fixable(f) ? `<span><button class="btn small" data-act="applyfix" data-v="${esc(f.where)}">Apply fix</button></span>` : ''}</div>`).join('');
+}
+function fieldCls(r, path){ const fs = cfgFindings(r).filter(f => f.where === path); return fs.some(f=>f.severity==='error') ? 'has-e' : fs.some(f=>f.severity==='warning') ? 'has-w' : ''; }
+function numField(r, path, label, help, attrs = ''){
+  const v = path.split('.').reduce((o, k) => o?.[k], r.cfg);
+  return `<div class="field ${fieldCls(r, path)}" data-fieldwrap="${path}"><label for="f-${path}">${label} <span class="k">${path.split('.').slice(1).join('.')}</span></label>
+    <input id="f-${path}" type="number" data-bind="cfg:${path}" value="${v}" ${attrs}>${help ? `<span class="help">${help}</span>` : ''}<div data-region="fmsg:${path}">${fieldMsg(r, path)}</div></div>`;
+}
+function selField(r, path, label, opts, help){
+  const v = path.split('.').reduce((o, k) => o?.[k], r.cfg);
+  return `<div class="field ${fieldCls(r, path)}"><label for="f-${path}">${label} <span class="k">${path.split('.').slice(1).join('.')}</span></label>
+    <select id="f-${path}" data-bind="cfg:${path}">${opts.map(o => `<option ${o===v?'selected':''}>${o}</option>`).join('')}</select>${help ? `<span class="help">${help}</span>` : ''}</div>`;
+}
+function sectionForm(r){
+  const s = S.cfgSection;
+  if (s === 'trainer') return `<div><h2>Trainer and optimization</h2><p class="muted" style="margin:4px 0 0">Common settings as a form. Everything else stays editable in the YAML.</p></div>
+    <div class="panel"><h3 style="margin-bottom:10px">Schedule</h3><div class="fgroup">
+      ${numField(r,'trainer.epochs','Total epochs','Across all chained jobs.','min="1"')}
+      ${numField(r,'trainer.num_epoch','Epochs per job','credit submit chains ⌈epochs ÷ num_epoch⌉ jobs.','min="1"')}
+      ${numField(r,'trainer.train_batch_size','Batch size per GPU','','min="1"')}
+      ${numField(r,'trainer.batches_per_epoch','Batches per epoch','0 = full dataset.','min="0"')}
+    </div></div>
+    <div class="panel"><h3 style="margin-bottom:10px">Optimizer</h3><div class="fgroup">
+      ${numField(r,'trainer.learning_rate','Learning rate','','step="0.0001"')}
+      ${selField(r,'trainer.scheduler.scheduler_type','Scheduler',['linear-warmup-cosine','cosine-annealing','cosine-annealing-restarts','plateau','lambda'],'Switch types to see credit check bind the args.')}
+      <div class="field wide" data-region="fmsg:trainer.scheduler">${fieldMsg(r,'trainer.scheduler')}</div>
+    </div></div>
+    <div class="panel"><h3 style="margin-bottom:10px">Parallelism and memory</h3><div class="fgroup">
+      ${selField(r,'trainer.parallelism.data','Data parallelism',['ddp','fsdp2','none'])}
+      ${numField(r,'trainer.thread_workers','DataLoader workers','','min="0"')}
+      <label class="toggle field wide"><input type="checkbox" data-bind="cfg:trainer.activation_checkpoint" ${r.cfg.trainer.activation_checkpoint ? 'checked' : ''}> Activation checkpointing <span class="faint mono" style="font-size:11px">activation_checkpoint</span></label>
+    </div></div>`;
+  if (s === 'data') return `<div><h2>Training data</h2><p class="muted" style="margin:4px 0 0">Source <span class="mono">ERA5</span> (${esc(r.cfg.data.source.ERA5.dataset_type)}) plus <span class="mono">SOLAR</span> (tisr forcing).</p></div>
+    <div class="panel"><div class="fgroup">
+      <div class="field"><label>Start <span class="k">start_datetime</span></label><input type="text" data-bind="cfg:data.start_datetime" value="${esc(r.cfg.data.start_datetime)}"></div>
+      <div class="field"><label>End <span class="k">end_datetime</span></label><input type="text" data-bind="cfg:data.end_datetime" value="${esc(r.cfg.data.end_datetime)}"></div>
+      <div class="field"><label>Timestep <span class="k">timestep</span></label><input type="text" data-bind="cfg:data.timestep" value="${esc(r.cfg.data.timestep)}"></div>
+      ${numField(r,'data.forecast_len','Forecast length (steps)','gen2 is 1-indexed: 1 = single step.','min="0"')}
+      <div class="field wide"><label>Prognostic variables <span class="k">source.ERA5.variables.prognostic</span></label><div class="chips">${[...r.cfg.data.source.ERA5.variables.prognostic.vars_3D, ...r.cfg.data.source.ERA5.variables.prognostic.vars_2D].map(v => `<span class="chip" aria-pressed="true">${v}</span>`).join('')}</div></div>
+    </div></div>`;
+  if (s === 'pbs') return `<div><h2>Batch submission settings</h2><p class="muted" style="margin:4px 0 0">Defaults for the Launch tab. CLI flags still override them.</p></div>
+    <div class="panel"><div class="fgroup">
+      <div class="field"><label>Account <span class="k">project</span></label><input type="text" data-bind="cfg:pbs.project" value="${esc(r.cfg.pbs.project)}"></div>
+      <div class="field ${fieldCls(r,'pbs.queue')}"><label>Queue <span class="k">queue</span></label><input type="text" data-bind="cfg:pbs.queue" value="${esc(r.cfg.pbs.queue)}"><div data-region="fmsg:pbs.queue">${fieldMsg(r,'pbs.queue')}</div></div>
+      <div class="field"><label>Walltime <span class="k">walltime</span></label><input type="text" data-bind="cfg:pbs.walltime" value="${esc(r.cfg.pbs.walltime)}"></div>
+      ${numField(r,'pbs.ngpus','GPUs per node','','min="1"')}
+    </div></div>`;
+  return `<div><h2>${esc(SECTION_COMMENTS[s] || s)}</h2><p class="muted" style="margin:4px 0 0">No form for this section yet. It is edited as YAML, with the same live checks.</p></div>
+    <div class="empty"><b style="color:var(--fg)">Forms for blocks can be generated</b><span>Each <span class="mono">type:</span> resolves through a registry to a class, and <span class="mono">credit check</span> already binds <span class="mono">args</span> against that class's constructor signature. The same signature can drive a form, so no separate schema needs maintaining.</span></div>`;
+}
+
+/* ----- Launch ----- */
+function launchTab(r){
+  const L = S.launch;
+  const targets = [
+    ['local','This machine','derecho6 login node', 'Login nodes are shared. Train on a compute node instead.'],
+    ['casper','Casper','PBS · up to 8 GPUs, one node',''],
+    ['derecho','Derecho','PBS · 4 × A100 per node, multi-node',''],
+    ['slurm','SLURM site','sbatch · e.g. Perlmutter',''],
+  ];
+  return `<div class="grid2">
+    <div class="form" data-form="launch">
+      <div class="panel"><div class="panel-h"><h2>Where</h2></div>
+        <div class="targets">${targets.map(([k, t, d, why]) => `<button class="target" data-act="target" data-v="${k}" aria-pressed="${L.target===k}" ${why ? 'disabled title="'+esc(why)+'"' : ''}><b>${t}</b><span>${why ? esc(why) : d}</span></button>`).join('')}</div></div>
+      <div class="panel"><div class="panel-h"><h2>What</h2>
+        <div class="seg" role="group" aria-label="Mode">${['train','preprocess','rollout','realtime'].map(m => `<button data-act="lmode" data-v="${m}" aria-pressed="${L.mode===m}">${m}</button>`).join('')}</div></div>
+        <div class="fgroup">
+          ${L.mode === 'train' ? `<label class="toggle field wide"><input type="checkbox" data-bind="launch:reload" ${L.reload?'checked':''}> Resume from the last checkpoint <span class="faint mono" style="font-size:11px">--reload</span></label>` : ''}
+          ${L.mode === 'rollout' ? `<div class="field"><label for="l-jobs">Parallel jobs <span class="k">--jobs</span></label><input id="l-jobs" type="number" min="1" data-bind="launch:jobs" value="${L.jobs}"></div><div data-region="jobsWarn" class="field">${jobsWarn()}</div>` : ''}
+          ${L.mode === 'realtime' ? `<div class="field"><label for="l-it">Init time <span class="k">--init-time</span></label><input id="l-it" type="text" data-bind="launch:initTime" value="${esc(L.initTime)}"></div><div class="field"><label for="l-st">Steps <span class="k">--steps</span></label><input id="l-st" type="number" data-bind="launch:steps" value="${L.steps}"></div>` : ''}
+        </div>
+      </div>
+      <div class="panel"><div class="panel-h"><h2>Resources</h2><span class="src">defaults from the config's <code>pbs:</code> block</span></div>
+        <div class="fgroup">
+          <div class="field"><label for="l-gpus">GPUs per node <span class="k">--gpus</span></label><input id="l-gpus" type="number" min="1" max="${L.target==='casper' ? (CASPER_GPU_NODES[L.gpuType]||[8])[0] : 4}" data-bind="launch:gpus" value="${L.gpus}"></div>
+          <div class="field"><label for="l-nodes">Nodes <span class="k">--nodes</span></label><input id="l-nodes" type="number" min="1" data-bind="launch:nodes" value="${L.target==='casper' ? 1 : L.nodes}" ${L.target==='casper' ? 'disabled' : ''}>${L.target==='casper' ? '<span class="help">Casper jobs use one node.</span>' : ''}</div>
+          ${L.target === 'casper' ? `<div class="field"><label for="l-gt">GPU type <span class="k">--gpu-type</span></label><select id="l-gt" data-bind="launch:gpuType">${Object.keys(CASPER_GPU_NODES).map(t => `<option ${t===L.gpuType?'selected':''}>${t}</option>`).join('')}</select><span class="help">"any" usually starts sooner.</span></div>`
+            : `<div class="field"><label for="l-la">Multi-node launcher <span class="k">--launcher</span></label><select id="l-la" data-bind="launch:launcher" ${L.nodes>1?'':'disabled'}><option ${L.launcher==='mpiexec'?'selected':''}>mpiexec</option><option ${L.launcher==='pbsdsh'?'selected':''}>pbsdsh</option></select><span class="help">${L.nodes>1 ? '' : 'Single-node jobs use torchrun --standalone.'}</span></div>`}
+          <div class="field"><label for="l-wt">Walltime <span class="k">--walltime</span></label><input id="l-wt" type="text" data-bind="launch:walltime" value="${esc(L.walltime)}"></div>
+          <div class="field"><label for="l-ac">Account <span class="k">--account</span></label><input id="l-ac" type="text" data-bind="launch:account" value="${esc(L.account)}"></div>
+          <div class="field"><label for="l-q">Queue <span class="k">--queue</span></label><input id="l-q" type="text" data-bind="launch:queue" value="${esc(L.queue)}"><div data-region="queueErr">${queueErr()}</div></div>
+        </div>
+      </div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:16px;min-width:0">
+      <div class="panel" data-region="plan">${planPanel(r)}</div>
+      <div class="panel"><div class="panel-h"><h2>Script preview</h2><span class="src">same text as <code>--dry-run</code></span></div><div class="code" style="max-height:420px" data-region="script">${scriptHTML(r)}</div></div>
+    </div></div>`;
+}
+function queueErr(){
+  const L = S.launch; const err = queueClusterError(L.queue, L.target);
+  return err ? `<div class="fmsg e" style="margin-top:4px"><span style="white-space:pre-line">${esc(err)}</span><span><button class="btn small" data-act="fixqueue">Use '${L.target === 'casper' ? 'casper' : 'main'}'</button></span></div>` : '';
+}
+function jobsWarn(){ return S.launch.jobs > 1 ? `<div class="fmsg w"><span>Per-job init-time splitting isn't implemented for gen2 yet, so ${S.launch.jobs} jobs would each run the full set of init times. Use 1 job for now.</span></div>` : ''; }
+function planFor(r){
+  const L = S.launch; const t = r.cfg.trainer;
+  const nodes = L.target === 'casper' ? 1 : (L.nodes|0) || 1;
+  const nJobs = L.mode === 'train' ? Math.ceil(t.epochs / t.num_epoch) : L.mode === 'rollout' ? (L.jobs|0) || 1 : 1;
+  const mem = L.target === 'casper' ? casperMem(L.gpus, L.gpuType) : '480GB';
+  const [hh, mm] = L.walltime.split(':').map(Number); const hours = (hh || 0) + (mm || 0) / 60;
+  const gpuHours = L.gpus * nodes * hours * nJobs;
+  const dl = memEstimateGiB({...r.cfg, trainer:{...t}});
+  const err = queueClusterError(L.queue, L.target);
+  return {nodes, nJobs, mem, gpuHours, dl, err};
+}
+function planPanel(r){
+  const L = S.launch, p = planFor(r), t = r.cfg.trainer;
+  const gpuStr = p.nodes > 1 ? `${L.gpus} GPU(s) × ${p.nodes} nodes (${L.gpus * p.nodes} total)` : `${L.gpus} GPU(s)`;
+  const chain = L.mode === 'train' ? (p.nJobs > 1 ? `${p.nJobs} job(s)  (${t.epochs} epochs ÷ ${t.num_epoch} per job)` : '1 job (no chaining)') : L.mode === 'rollout' ? `${p.nJobs} parallel job(s), no chain` : '1 job';
+  const cmd = `credit submit --cluster ${L.target} -c ${r.cfgPath}${L.mode !== 'train' ? ' --mode ' + L.mode : ''} --gpus ${L.gpus}${L.target === 'derecho' ? ' --nodes ' + p.nodes : ''}${L.reload && L.mode === 'train' ? ' --reload' : ''}${L.mode === 'realtime' ? ` --init-time ${L.initTime} --steps ${L.steps}` : ''}`;
+  const checks = runChecks(r.cfg, {scalerMissing: r.status === 'todo'});
+  const blocking = checks.filter(f => f.severity === 'error').length + (p.err ? 1 : 0);
+  const needsPre = r.status === 'todo' && L.mode === 'train';
+  return `<div class="panel-h"><h2>Job plan</h2>${blocking || needsPre ? '<span class="pill fail">Blocked</span>' : '<span class="pill done">Ready</span>'}</div>
+    <dl class="plan">
+      <dt>Cluster</dt><dd>${L.target}</dd><dt>Account</dt><dd class="mono">${esc(L.account)}</dd>
+      <dt>GPUs</dt><dd>${gpuStr}${L.target==='casper' ? ` · mem ${p.mem}` : ''}</dd><dt>Walltime</dt><dd>${esc(L.walltime)} per job</dd>
+      <dt>Chain</dt><dd>${chain}</dd>
+      <dt>DataLoader memory</dt><dd>~${Math.max(1, Math.round(p.dl))} GiB per rank${p.dl > 24 ? ' <span class="pill queue">consider reducing thread_workers / prefetch_factor</span>' : ''}</dd>
+      <dt>Allocation</dt><dd>up to <b class="num">${Math.round(p.gpuHours).toLocaleString()}</b> GPU-hours if every job uses its full walltime</dd>
+    </dl>
+    ${needsPre ? `<div class="fmsg w" style="margin-top:10px"><span>Fit the scalers first. Switch to <b>preprocess</b>, or submit both and let training wait on it.</span></div>` : ''}
+    ${blocking ? `<div class="fmsg e" style="margin-top:10px"><span>${blocking} problem${blocking>1?'s':''} to fix before submitting. See the queue field and the Config tab.</span></div>` : ''}
+    <div style="margin-top:12px;display:flex;flex-direction:column;gap:10px">${cli(cmd)}
+    ${L.confirm ? `<div class="confirm"><b>Submit ${p.nJobs} job${p.nJobs>1?'s':''} to ${L.target === 'casper' ? 'Casper' : 'Derecho'}?</b><span class="muted" style="font-size:13px">qsub runs ${p.nJobs} time${p.nJobs>1?'s':''}${p.nJobs>1 ? '; jobs 2–' + p.nJobs + ' wait for the job before them (afterok) and start from config_reload.yml' : ''}. Charged to ${esc(L.account)}.</span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" data-act="submit">Submit ${p.nJobs} job${p.nJobs>1?'s':''}</button><button class="btn" data-act="cancelconfirm">Back</button></div></div>`
+    : `<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" data-act="askconfirm" ${blocking || needsPre ? 'disabled' : ''}>Submit…</button><button class="btn" data-act="toast" data-v="Prototype: Dry run writes the script to pbs_scripts/ and runs nothing.">Save script only</button></div>`}</div>`;
+}
+function buildScript(r){
+  const L = S.launch, p = planFor(r);
+  const app = {train:'train_gen2.py', preprocess:'preprocess.py', rollout:'rollout_gen2.py', realtime:'rollout_realtime_gen2.py'}[L.mode];
+  const extra = L.mode === 'realtime' ? ` --init-time ${L.initTime} --steps ${L.steps}` : '';
+  const config = L.reload && L.mode === 'train' ? `${r.state.save_loc}/config_reload.yml` : r.cfgPath;
+  const logs = `${r.state.save_loc}/logs`, repo = '/glade/work/$USER/miles-credit';
+  const name = r.cfg.pbs?.job_name || r.name;
+  if (L.target === 'casper'){
+    const gt = (!L.gpuType || L.gpuType === 'any') ? '' : `:gpu_type=${L.gpuType}`;
+    return ['#!/bin/bash -l', `#PBS -N ${name}`, `#PBS -l select=1:ncpus=8:ngpus=${L.gpus}:mem=${p.mem}${gt}`, `#PBS -l walltime=${L.walltime}`, `#PBS -A ${L.account}`, `#PBS -q ${L.queue}`, '#PBS -j oe', '#PBS -k eod', `#PBS -o ${logs}`, '',
+      'module load conda/latest', '', 'conda activate credit-casper', '', `REPO=${repo}`, `CONFIG=${config}`, `NGPUS=${L.gpus}`, 'TORCHRUN=$(which torchrun)', '',
+      'echo "Config : ${CONFIG}"', 'echo "Node   : $(hostname)"', 'echo "GPUs   : ${NGPUS}"', '',
+      '${TORCHRUN} --standalone --nnodes=1 --nproc-per-node=${NGPUS} \\', `    \${REPO}/credit/applications/${app} -c \${CONFIG}${extra}`].join('\n');
+  }
+  const nodes = p.nodes;
+  const head = ['#!/bin/bash', `#PBS -A ${L.account}`, `#PBS -N ${name}`, `#PBS -l walltime=${L.walltime}`, `#PBS -l select=${nodes}:ncpus=64:ngpus=${L.gpus}:mem=480GB`, `#PBS -q ${L.queue}`, '#PBS -j oe', '#PBS -k eod', '#PBS -r n', `#PBS -o ${logs}`, '',
+    'module load ncarenv/24.12 gcc/12.4.0 ncarcompilers craype cray-mpich/8.1.29 \\', '            cuda/12.3.2 conda/latest cudnn/9.2.0.82-12 mkl/2025.0.1', '', 'conda activate credit-derecho', '',
+    `REPO=${repo}`, `CONFIG=${config}`, '', `total_gpus=$(( ${nodes} * ${L.gpus} ))`, `echo "Nodes     : ${nodes}"`, `echo "GPUs/node : ${L.gpus}"`, 'echo "Total GPUs: ${total_gpus}"', 'echo "Config    : ${CONFIG}"', 'cd ${REPO}'];
+  const launch = nodes === 1
+    ? ['/glade/work/$USER/conda-envs/credit-derecho/bin/torchrun \\', '    --standalone \\', '    --nnodes=1 \\', `    --nproc-per-node=${L.gpus} \\`, `    \${REPO}/credit/applications/${app} -c \${CONFIG}${extra}`]
+    : L.launcher === 'pbsdsh' ? ['# pbsdsh: one torchrun per node, NCCL over libfabric', '# (per-node scripts written to logs/node_<i>.sh)', 'pbsdsh -- bash ${LOGS}/node_${PBS_NODENUM}.sh']
+    : ['nodes_arr=( $( cat $PBS_NODEFILE ) )', 'head_node="${nodes_arr[0]}"', `head_node_ip=$(ssh "\${head_node}" hostname -i | awk '{print $1}')`, 'echo "Head node : ${head_node_ip}"', 'MASTER_PORT=$(( RANDOM % 10000 + 20000 ))', '',
+      `export CUDA_VISIBLE_DEVICES=${range(0, L.gpus - 1).join(',')}`, '', 'MASTER_ADDR=${head_node_ip} MASTER_PORT=${MASTER_PORT} \\', `mpiexec -n ${nodes * L.gpus} --ppn ${L.gpus} --cpu-bind none \\`, `    python \${REPO}/credit/applications/${app} -c \${CONFIG}${extra}`];
+  return head.concat([''], launch).join('\n');
+}
+function scriptHTML(r){
+  const lines = buildScript(r).split('\n');
+  return lines.map((l, i) => `<div class="yl"><span class="ln">${i+1}</span><span>${l.startsWith('#') ? `<span class="yc">${esc(l)}</span>` : esc(l).replace(/(\$\{?\w+\}?)/g, '<span class="yk">$1</span>')}</span></div>`).join('')
+    + (planFor(r).nJobs > 1 && S.launch.mode === 'train' ? `<div class="yl"><span class="ln"></span><span class="yc"># Jobs 2–${planFor(r).nJobs} add: #PBS -W depend=afterok:&lt;previous job id&gt;</span></div>` : '');
+}
+
+/* ----- Results ----- */
+const FIELDS = {
+  '2m_temperature': {label:'2m temperature', unit:'K', cmap:'thermal', range:[230, 310], diff:3, cli:'VAR_2T'},
+  'geopotential_500': {label:'Z500', unit:'m²/s²', cmap:'viridis', range:[48000, 58500], diff:400, cli:'Z --level 7'},
+  'temperature_850': {label:'T850', unit:'K', cmap:'thermal', range:[240, 300], diff:3, cli:'T --level 10'},
+};
+function resultsTab(r){
+  if (r.status === 'queue' || r.status === 'todo') return `<div class="empty"><b style="color:var(--fg)">No checkpoint yet</b><span>Quick-look maps need <span class="mono">checkpoint.pt</span>. Scores need a rollout in <span class="mono">rollout/</span>.</span></div>`;
+  const R = S.results, f = FIELDS[R.field];
+  const scored = r.status === 'done';
+  return `<div class="panel"><div class="panel-h"><div><h2>Quick look: truth, prediction, difference</h2><span class="src">one validation sample through <code>${r.status==='done' ? 'best_checkpoint.pt' : 'checkpoint.pt'}</code> (epoch ${r.status==='done' ? 97 : r.epoch}) · synthetic fields for illustration</span></div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><div class="field" style="min-width:150px"><select aria-label="Field" data-bind="results:field">${Object.entries(FIELDS).map(([k, v]) => `<option value="${k}" ${k===R.field?'selected':''}>${v.label}</option>`).join('')}</select></div></div></div>
+    <div class="field" style="margin-bottom:12px"><label for="lead">Lead time <span class="num mono" data-region="leadLabel">${leadLabel()}</span></label><input id="lead" type="range" min="1" max="40" value="${R.lead}" data-bind="results:lead"></div>
+    <div class="maps">${['Truth (ERA5)','Prediction','Prediction − truth'].map((t, i) => `<div class="map"><div class="cap"><b>${t}</b><span class="faint">${f.unit}</span></div><canvas data-map="${i}" width="480" height="240"></canvas>
+      <div class="cbar" style="background:${cbarCSS(i===2 ? 'diverge' : f.cmap)}"></div><div class="cbar-l"><span>${i===2 ? -f.diff : f.range[0].toLocaleString()}</span><span>${i===2 ? '+' + f.diff : f.range[1].toLocaleString()}</span></div></div>`).join('')}</div>
+    <div style="margin-top:10px">${cli(`credit plot -c ${r.cfgPath} --field ${f.cli} --denorm`)}</div></div>
+    ${scored ? scorecard(r) : `<div class="panel"><div class="panel-h"><h2>WeatherBench2 scores</h2></div><div class="empty"><b style="color:var(--fg)">Score this model after a rollout</b><span>Roll out the validation year to NetCDF, then score it against ERA5. Gen2 rollouts write forecasts only, so scoring is a separate step.</span><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-act="goLaunch" data-mode="rollout">Set up rollout</button>${cli(`credit metrics --netcdf ${r.state.save_loc}/rollout --out scores.csv`)}</div></div></div>`}`;
+}
+const leadLabel = () => `+${S.results.lead * 6} h (step ${S.results.lead})`;
+function scorecard(r){
+  const W = 640, H = 230, L = 52, R = 14, T = 12, B = 30; const days = range(0, 10);
+  const ifs = d => d === 0 ? 0 : 28 * Math.pow(d, 1.45) + 10 * d;
+  const credit = d => d === 0 ? 0 : ifs(d) * (d < 3 ? 0.86 : d < 6 ? 0.9 : 0.94);
+  const x = d => L + d / 10 * (W - L - R), y = v => T + (1 - v / 1000) * (H - T - B);
+  const p = fn => days.map((d, i) => `${i ? 'L' : 'M'}${x(d)},${y(fn(d))}`).join('');
+  return `<div class="panel chart"><div class="panel-h"><div><h2>Z500 RMSE by lead time</h2><span class="src">2020 init times, every 12 h · <code>credit metrics --netcdf rollout/ --plot figures/</code> · example values</span></div>
+      <div class="legend"><span><i style="background:var(--s1)"></i>${esc(r.name)}</span><span><i style="background:var(--s3)"></i>IFS HRES (WB2 reference)</span></div></div>
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Z500 RMSE by lead time">
+      ${[0,200,400,600,800,1000].map(v => `<line class="gl" x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}"/><text class="ax" x="${L-6}" y="${y(v)+4}" text-anchor="end">${v}</text>`).join('')}
+      ${days.map(d => `<text class="ax" x="${x(d)}" y="${H-10}" text-anchor="middle">${d}d</text>`).join('')}
+      <path class="l3" d="${p(ifs)}"/><path class="l1" d="${p(credit)}"/>
+      <circle class="pt1" cx="${x(5)}" cy="${y(credit(5))}" r="4"/><text class="ax" x="${x(5)+8}" y="${y(credit(5))+16}" style="fill:var(--fg);font-weight:600">day 5: ${Math.round(credit(5))} m²/s² (IFS ${Math.round(ifs(5))})</text>
+    </svg></div>`;
+}
+/* colormaps */
+const CMAPS = {
+  viridis: [[68,1,84],[59,82,139],[33,145,140],[94,201,98],[253,231,37]],
+  thermal: [[49,54,149],[69,117,180],[171,217,233],[255,255,191],[253,174,97],[215,48,39],[165,0,38]],
+  diverge: [[33,102,172],[103,169,207],[209,229,240],[247,247,247],[253,219,199],[239,138,98],[178,24,43]],
+};
+function cmap(name, t){ const c = CMAPS[name]; t = Math.max(0, Math.min(1, t)) * (c.length - 1); const i = Math.min(c.length - 2, Math.floor(t)), f = t - i; return c[i].map((v, k) => Math.round(v + (c[i+1][k] - v) * f)); }
+const cbarCSS = name => `linear-gradient(90deg, ${CMAPS[name].map(c => `rgb(${c.join(',')})`).join(', ')})`;
+function fieldValue(name, lon, lat, phase){
+  const la = lat * Math.PI / 180, lo = lon * Math.PI / 180;
+  if (name === 'geopotential_500') return 57600 - 8400 * Math.pow(Math.sin(la), 2) + 900 * Math.cos(5 * lo + phase) * Math.pow(Math.cos(la), 2) * Math.sin(2 * la + 0.3) + 500 * Math.sin(3 * lo - phase * .7) * Math.cos(la) * Math.max(0, Math.sin(la));
+  const base = name === 'temperature_850' ? 292 - 48 * Math.pow(Math.sin(la), 2) : 300 - 62 * Math.pow(Math.sin(la), 2);
+  return base + 6 * Math.sin(4 * lo + phase) * Math.cos(la) * Math.sin(2 * la) + 4 * Math.cos(2.3 * lo - 1.2 * la + phase * 0.6) * Math.cos(la);
+}
+function drawMaps(){
+  const cs = document.querySelectorAll('canvas[data-map]'); if (!cs.length) return;
+  const f = FIELDS[S.results.field], lead = S.results.lead, err = 0.15 + lead * 0.06;
+  const W = 240, H = 120;
+  const truth = new Float32Array(W * H), pred = new Float32Array(W * H);
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++){
+    const lon = i * 1.5, lat = 90 - j * 1.5;
+    const t = fieldValue(S.results.field, lon, lat, lead * 0.05);
+    const e = f.diff * err * (Math.sin(lon * Math.PI / 60 + lead * 0.3) * Math.cos(lat * Math.PI / 45) + 0.6 * Math.sin(lat * Math.PI / 25 - lon * Math.PI / 90 + lead * .17));
+    truth[j * W + i] = t; pred[j * W + i] = t + e * 0.55;
+  }
+  cs.forEach(c => {
+    const k = +c.dataset.map; const ctx = c.getContext('2d'); const img = ctx.createImageData(W, H);
+    for (let p = 0; p < W * H; p++){
+      let rgb;
+      if (k === 2) rgb = cmap('diverge', 0.5 + (pred[p] - truth[p]) / (2 * f.diff));
+      else rgb = cmap(f.cmap, ((k ? pred[p] : truth[p]) - f.range[0]) / (f.range[1] - f.range[0]));
+      img.data[p*4] = rgb[0]; img.data[p*4+1] = rgb[1]; img.data[p*4+2] = rgb[2]; img.data[p*4+3] = 255;
+    }
+    const off = document.createElement('canvas'); off.width = W; off.height = H; off.getContext('2d').putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = true; ctx.drawImage(off, 0, 0, c.width, c.height);
+    ctx.strokeStyle = 'rgba(255,255,255,.28)'; ctx.lineWidth = 1;
+    for (let la = 1; la < 6; la++){ const yy = la * c.height / 6; ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(c.width, yy); ctx.stroke(); }
+    for (let lo = 1; lo < 12; lo++){ const xx = lo * c.width / 12; ctx.beginPath(); ctx.moveTo(xx, 0); ctx.lineTo(xx, c.height); ctx.stroke(); }
+  });
+}
+
+/* ----- Files ----- */
+function filesTab(r){
+  if (r.status === 'queue' || r.status === 'todo') return `<div class="panel"><div class="panel-h"><h2>save_loc</h2><span class="src mono">${esc(r.state.save_loc)}</span></div><div class="files">
+    <code>pbs_scripts/submit_20261020T1408.sh</code><span class="faint">2 KB</span><span class="faint">${r.status==='queue'?'1 h ago':'—'}</span>
+    <code>logs/</code><span class="faint">empty</span><span class="faint"></span></div></div>`;
+  const rows = [
+    ['checkpoint.pt', '412 MB', `epoch ${r.epoch}`], ['checkpoint_ema.pt', '138 MB', `epoch ${r.epoch} · EMA weights`], ['best_checkpoint.pt', '412 MB', `epoch ${r.series.valid.indexOf(Math.min(...r.series.valid))+1} · lowest valid_loss`],
+    ['backup_checkpoint.pt', '412 MB', `epoch ${r.epoch-1}`], ['training_log.csv', '38 KB', `${r.epoch} rows · ${8 + VAR_ROWS.length*6} columns`], ['model.yml', '9 KB', 'copy of the config at first launch'],
+    ['config_reload.yml', '9 KB', 'used by chained jobs 2+'], ['channel_schema.yaml', '3 KB', 'input / target channel layout'], ['tensorboard/', '1.1 MB', 'per-epoch scalars'],
+    ['logs/', `${Math.ceil(r.epoch / r.perJob)} files`, 'PBS stdout per job'], ['pbs_scripts/', '1 file', 'one script per submission'],
+  ];
+  if (r.status === 'done') rows.push(['rollout/', '1.9 TB', '732 init folders, YYYYMMDD_HHMMZ/YYYY-MM-DD.nc']);
+  return `<div class="panel"><div class="panel-h"><h2>save_loc</h2><span class="src mono">${esc(r.state.save_loc)}</span></div>
+    <div class="files">${rows.map(([a, b, c]) => `<code>${a}</code><span class="faint num">${b}</span><span class="faint">${c}</span>`).join('')}</div>
+    <p class="src" style="margin:12px 0 0">Every panel in this UI is a reader over these files plus <code>qstat</code>. Nothing is stored anywhere else, so the CLI and the UI never disagree.</p></div>`;
+}
+
+/* ---------- wizard (credit begin) ---------- */
+const WSTEPS = ['Start','Data','Variables & dates','Training','Compute','Review'];
+function wizCfg(){ const W = S.wiz; return buildConfig({...W.state, system: W.system === 'local' ? 'local' : W.system}); }
+function wizardView(){
+  const W = S.wiz;
+  return `<div class="xhead"><div><span class="eyebrow">New experiment</span><h1 style="font-family:var(--f-display);font-stretch:85%;font-size:24px">Create a starter config</h1></div>${cli(W.start === 'template' ? 'credit init --grid 1deg -o my_run.yml' : W.start === 'convert' ? 'credit convert -c old_model.yml' : 'credit begin')}</div>
+    <div class="wsteps" role="list">${WSTEPS.map((s, i) => `<button class="wstep ${i < W.step ? 'past' : ''}" data-act="wstep" data-v="${i}" ${i === W.step ? 'aria-current="step"' : ''}><span class="n">${i < W.step ? '✓' : i+1}</span>${s}</button>`).join('')}</div>
+    <div class="wiz">
+      <div class="form" data-form="wiz">${wizStep()}
+        <div class="wnav"><button class="btn" data-act="wprev" ${W.step === 0 ? 'disabled' : ''}>Back</button>${W.step < 5 ? `<button class="btn primary" data-act="wnext">Continue to ${WSTEPS[W.step+1]}</button>` : `<button class="btn primary" data-act="wsave">Save config</button>`}</div></div>
+      <aside class="wiz-side">
+        <div class="panel" style="padding:12px 14px"><div class="panel-h" style="margin-bottom:6px"><h2>credit check</h2><span data-region="wsum">${wizSummary()}</span></div><div data-region="wfind">${wizFindings()}</div></div>
+        <div class="panel-h" style="margin:0"><span class="eyebrow">Config preview</span><span class="src mono">${esc(W.state.experiment)}.yml</span></div>
+        <div class="code" data-region="wyaml">${yamlHTML(wizCfg(), {findings: runChecks(wizCfg(), {scalerMissing:true})})}</div>
+      </aside></div>`;
+}
+function wizSummary(){ const F = runChecks(wizCfg(), {scalerMissing:true}); const e = F.filter(f=>f.severity==='error').length, w = F.filter(f=>f.severity==='warning').length; return e ? `<span class="pill fail">${e} error${e>1?'s':''}</span>` : w ? `<span class="pill queue">${w} warning${w>1?'s':''}</span>` : `<span class="pill done">Passes</span>`; }
+function wizFindings(){
+  const F = runChecks(wizCfg(), {scalerMissing:true});
+  return `<div class="finds">${F.map(f => `<div class="find ${f.severity}"><span class="sev">${f.severity.toUpperCase()}</span><span class="where">${esc(f.where)}</span><div class="msg">${esc(f.message)}</div></div>`).join('')}</div>`;
+}
+function wizStep(){
+  const W = S.wiz, st = W.state;
+  if (W.step === 0) return `<div class="panel"><h2 style="margin-bottom:10px">How do you want to start?</h2><div class="big-choice">
+      ${[['guided','Guided setup','Answer a few questions about data, variables and compute. Same as credit begin.'],['template','NCAR ERA5 template','Copy a ready config that points at the shared ERA5 archive on glade. Same as credit init.'],['convert','Convert a gen1 config','Bring an older config forward to gen2, with forecast_len +1. Same as credit convert.']]
+        .map(([k, t, d]) => `<button class="choice" data-act="wstart" data-v="${k}" aria-pressed="${W.start===k}"><b>${t}</b><span>${d}</span></button>`).join('')}</div></div>
+    <div class="panel"><h3 style="margin-bottom:8px">Detected system</h3><div class="sysbox"><span class="dot"></span><b>derecho6</b><span class="muted">Derecho login node · conda credit-derecho · Python 3.13 · no GPUs on this node</span></div>
+    <p class="muted" style="margin:8px 0 0;font-size:13px">Runs here are submitted as PBS jobs. From <span class="mono">_detect_system()</span>.</p></div>`;
+  if (W.step === 1) return `<div class="panel"><h2 style="margin-bottom:10px">Training data</h2><div class="cards">${DATASETS.map(d => `<button class="choice" data-act="wds" data-v="${d.k}" aria-pressed="${st.dataset===d.k}"><b>${d.k}</b><span>${d.d}</span></button>`).join('')}</div></div>
+    ${st.dataset === 'weatherbench2_era5' ? `<div class="panel"><h3 style="margin-bottom:8px">Resolution</h3><div class="seg" role="group">${Object.keys(WB2_GRIDS).map(k => `<button data-act="wres" data-v="${k}" aria-pressed="${st.resolution===k}">${k}</button>`).join('')}</div>
+      <p class="muted" style="margin:8px 0 0;font-size:13px">${st.resolution === '1440x721' ? '0.25°. Full resolution, slow to train.' : st.resolution === '240x121' ? '1.5°. A good first experiment.' : '5.625°. Trains in minutes, for smoke tests.'} The grid also sets the SOLAR (tisr) lat/lon spec so it lines up with ERA5.</p></div>` : ''}
+    ${st.dataset === 'arco_era5' ? `<div class="banner warn"><div class="bx"><span>ARCO ERA5 brings all 137 model levels. With 4 variables that is 552 channels per sample at 0.25°. Watch the memory warning in the check panel.</span></div></div>` : ''}`;
+  if (W.step === 2) return `<div class="panel"><h2 style="margin-bottom:10px">Prognostic variables</h2>
+      <div class="field"><label>3D <span class="k">vars_3D</span></label><div class="chips">${VARS3D.map(v => `<button class="chip" data-act="wvar" data-d="3" data-v="${v}" aria-pressed="${st.vars_3D.includes(v)}">${v}</button>`).join('')}</div></div>
+      <div class="field" style="margin-top:12px"><label>2D <span class="k">vars_2D</span></label><div class="chips">${VARS2D.map(v => `<button class="chip" data-act="wvar" data-d="2" data-v="${v}" aria-pressed="${st.vars_2D.includes(v)}">${v}</button>`).join('')}</div></div>
+      <p class="muted" style="margin:10px 0 0;font-size:13px">${presetFor(st.dataset, st.resolution).levels.length} levels × ${st.vars_3D.length} 3D variables + ${st.vars_2D.length} surface = <b class="num">${presetFor(st.dataset, st.resolution).levels.length * st.vars_3D.length + st.vars_2D.length}</b> prognostic channels.</p></div>
+    <div class="panel"><h2 style="margin-bottom:10px">Dates</h2><div class="fgroup">
+      <div class="field"><label for="w-s">Training start</label><input id="w-s" type="date" data-bind="wiz:start" value="${st.start}"></div>
+      <div class="field"><label for="w-e">Training end</label><input id="w-e" type="date" data-bind="wiz:end" value="${st.end}"></div>
+      <div class="field"><label for="w-vs">Validation start</label><input id="w-vs" type="date" data-bind="wiz:valid_start" value="${st.valid_start}"></div>
+      <div class="field"><label for="w-ve">Validation end</label><input id="w-ve" type="date" data-bind="wiz:valid_end" value="${st.valid_end}"></div>
+      <div class="field"><label for="w-ts">Timestep</label><select id="w-ts" data-bind="wiz:timestep">${['1h','3h','6h','12h'].map(t => `<option ${t===st.timestep?'selected':''}>${t}</option>`).join('')}</select></div>
+    </div></div>`;
+  if (W.step === 3) return `<div class="panel"><h2 style="margin-bottom:10px">Model and training</h2><div class="fgroup">
+      <div class="field"><label for="w-m">Model <span class="k">model.type</span></label><select id="w-m" data-bind="wiz:model">${['wxformer','crossformer','fuxi','swin','unet'].map(m => `<option ${m===st.model?'selected':''}>${m}</option>`).join('')}</select><span class="help">From the model registry.</span></div>
+      <div class="field"><label for="w-p">Data parallelism</label><select id="w-p" data-bind="wiz:parallelism">${['ddp','fsdp2','none'].map(m => `<option ${m===st.parallelism?'selected':''}>${m}</option>`).join('')}</select></div>
+      <div class="field"><label for="w-b">Batch size per GPU</label><input id="w-b" type="number" min="1" data-bind="wiz:batch_size" value="${st.batch_size}"></div>
+      <div class="field"><label for="w-bpe">Batches per epoch</label><input id="w-bpe" type="number" min="0" data-bind="wiz:batches_per_epoch" value="${st.batches_per_epoch}"></div>
+      <div class="field"><label for="w-ep">Total epochs</label><input id="w-ep" type="number" min="1" data-bind="wiz:epochs" value="${st.epochs}"></div>
+      <div class="field"><label for="w-ne">Epochs per job</label><input id="w-ne" type="number" min="1" data-bind="wiz:num_epoch" value="${st.num_epoch}"></div>
+    </div></div>
+    <div class="panel"><h2 style="margin-bottom:10px">Experiment</h2><div class="fgroup">
+      <div class="field"><label for="w-x">Name</label><input id="w-x" type="text" data-bind="wiz:experiment" value="${esc(st.experiment)}"></div>
+      <div class="field"><label for="w-seed">Seed</label><input id="w-seed" type="number" data-bind="wiz:seed" value="${st.seed}"></div>
+      <div class="field wide"><label for="w-sl">save_loc</label><input id="w-sl" type="text" data-bind="wiz:save_loc" value="${esc(st.save_loc)}"></div>
+    </div></div>`;
+  if (W.step === 4) return `<div class="panel"><h2 style="margin-bottom:10px">Where it will run</h2><div class="cards">
+      ${[['derecho','Derecho','4 × A100 per node, multi-node'],['casper','Casper','Up to 8 GPUs on one node']].map(([k,t,d]) => `<button class="choice" data-act="wsys" data-v="${k}" aria-pressed="${W.system===k}"><b>${t}</b><span>${d}</span></button>`).join('')}</div>
+      <div class="fgroup" style="margin-top:12px">
+        <div class="field"><label for="w-n">Nodes</label><input id="w-n" type="number" min="1" data-bind="wiz:pbs.nodes" value="${st.pbs.nodes}" ${W.system==='casper'?'disabled':''}></div>
+        <div class="field"><label for="w-g">GPUs per node</label><input id="w-g" type="number" min="1" data-bind="wiz:pbs.ngpus" value="${st.pbs.ngpus}"></div>
+        <div class="field"><label for="w-a">Account</label><input id="w-a" type="text" data-bind="wiz:pbs.project" value="${esc(st.pbs.project)}"></div>
+        <div class="field"><label for="w-w">Walltime</label><input id="w-w" type="text" data-bind="wiz:pbs.walltime" value="${esc(st.pbs.walltime)}"></div>
+      </div></div>`;
+  const F = runChecks(wizCfg(), {scalerMissing:true}); const errs = F.filter(f => f.severity === 'error').length;
+  return `<div class="panel"><h2 style="margin-bottom:8px">Review</h2>
+    <dl class="plan"><dt>Data</dt><dd>${st.dataset}${st.dataset==='weatherbench2_era5' ? ' · ' + st.resolution : ''} · ${st.start} → ${st.end}</dd><dt>Validation</dt><dd>${st.valid_start} → ${st.valid_end}</dd>
+      <dt>Channels</dt><dd>${presetFor(st.dataset, st.resolution).levels.length * st.vars_3D.length + st.vars_2D.length} prognostic</dd><dt>Model</dt><dd>${st.model}</dd><dt>Compute</dt><dd>${W.system} · ${st.pbs.nodes} × ${st.pbs.ngpus} GPU · ${esc(st.pbs.project)}</dd>
+      <dt>Saves to</dt><dd class="mono">/glade/work/$USER/configs/${esc(st.experiment)}.yml</dd></dl>
+    ${errs ? `<div class="fmsg e" style="margin-top:10px"><span>${errs} error${errs>1?'s':''} to fix first. In the CLI, credit begin would ask the questions again; here you can jump straight to the step.</span></div>` : `<p class="muted" style="margin:10px 0 0;font-size:13px">After saving, the next step is <span class="mono">credit preprocess</span> to fit the scalers. The check panel's info line about <span class="mono">standard_scaler.json</span> is expected until then.</p>`}</div>`;
+}
+
+/* ---------- assistant drawer (credit ask) ---------- */
+const ASK_SCRIPTS = {
+  hrrr: {q:'Why did job 2 stop?', tools:['read_file logs/hrrr_conus_unet.o4809378 (tail 400)','read_file training_log.csv (tail 20)','bash qstat -x -f 4809378.desched1 | grep -E "Exit_status|resources_used.walltime"'],
+    a:['Job 2 hit its 12:00:00 walltime during epoch 20, at batch 877 of 1000. PBS killed it (exit status 271), so jobs 3–6 never started.','Epochs are averaging 1 h 52 min on 4 A100s, so 10 epochs per job needs about 18.7 h. Either set <span class="mono">trainer.num_epoch: 6</span> (about 11.2 h per job) or raise walltime to 20:00:00. Then resume with --reload. It restarts at epoch 20 from checkpoint.pt.']},
+  default: {q:'Is validation loss still improving enough to justify jobs 5–10?', tools:['read_file training_log.csv (tail 20)','list_files logs/*.o*'],
+    a:['Yes. valid_loss fell 3.1% between epochs 33 and 34, and the gap to train_loss is steady at about 0.03, so the model is not overfitting yet.','The cosine schedule only reaches its minimum learning rate at epoch 100, and the last third of a cosine schedule usually brings the largest late gains. Compare at epoch 60 before deciding to stop early.']},
+};
+function drawerView(){
+  const r = runById(S.runId); const sc = ASK_SCRIPTS[S.runId] || ASK_SCRIPTS.default;
+  return `<div class="scrim" data-act="drawer"></div><aside class="drawer" aria-label="Ask CREDIT">
+    <div class="drawer-h"><div><h2>Ask CREDIT</h2><span class="src">credit ask · agent mode · read-only tools</span></div><button class="btn small" data-act="drawer">Close</button></div>
+    <div class="drawer-b">
+      <div class="ctx"><span>${esc(r.name)}</span><span>model.yml</span><span>training_log.csv</span><span>logs/</span><span>qstat</span></div>
+      <div class="msg-u">${esc(sc.q)}</div>
+      <div class="msg-a">${sc.tools.map(t => `<div class="tool">${esc(t)}</div>`).join('')}${sc.a.map(p => `<p>${p}</p>`).join('')}
+        ${S.runId === 'hrrr' ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small" data-act="toast" data-v="Prototype: this would set trainer.num_epoch to 6 in the Config tab, so you can review the diff before saving.">Set num_epoch to 6</button><button class="btn small" data-act="goLaunch" data-reload="1">Resume…</button></div>` : ''}</div>
+      ${(S.askLog[S.runId] || []).map(q => `<div class="msg-u">${esc(q)}</div><div class="msg-a"><p class="muted">In the real UI this goes to the <span class="mono">credit ask</span> agent with this experiment's files as context. Its bash tool keeps the existing blocklist and asks before each command.</p></div>`).join('')}
+    </div>
+    <form class="drawer-f" data-act="askform"><input id="askq" type="text" placeholder="Ask about this experiment…" aria-label="Question"><button class="btn primary" type="submit">Ask</button></form>
+  </aside>`;
+}
+
+/* ---------- design notes ---------- */
+function notesView(){
+  return `<div class="notes gutter">
+  <section style="display:flex;flex-direction:column;gap:12px">
+    <span class="eyebrow">Design notes · CREDIT CLI → GUI</span>
+    <h1>The commands are fine. The gaps between them are the problem.</h1>
+    <p class="lede">The <code>credit</code> CLI covers the full lifecycle in 13 subcommands. But a user's day is mostly spent between commands: working out which step comes next, whether a PBS chain is still alive, and whether loss is still falling. Today that means <code>tail training_log.csv</code>, <code>qstat</code>, TensorBoard and a lot of path copying. The GUI should start there: a home for each experiment that shows its stage, its jobs and its curves, with the existing commands available as actions.</p>
+  </section>
+
+  <section><h2>What's already GUI-ready</h2>
+    <p>Three of the hard parts are already structured data inside the CLI. They just aren't exposed as an API yet.</p>
+    <div class="ready">
+      <div class="panel"><span class="tag">credit/cli/_check.py</span><h3>Validation with config paths</h3><p><code>_run_checks(conf, rep)</code> takes a dict and returns findings with a severity, a dotted <code>where</code> such as <code>trainer.scheduler</code>, a message and a fix. That is enough to put an error under the right form field. <code>--json</code> already serializes it.</p></div>
+      <div class="panel"><span class="tag">credit/cli/_begin.py</span><h3>A wizard with a pure core</h3><p>All 49 prompts feed one <code>state</code> dict, and <code>_build_config(state)</code> turns it into the config without any I/O. A form can fill the same dict. The dataset presets need pulling out of <code>_select_dataset()</code>'s prompt code.</p></div>
+      <div class="panel"><span class="tag">credit/cli/_submit.py</span><h3>Scripts as strings</h3><p><code>_build_pbs_script</code> and its siblings return the script text, and <code>_compute_chain</code> and <code>casper_mem</code> are plain functions. The Launch tab's live preview is those functions on every keystroke.</p></div>
+    </div>
+  </section>
+
+  <section><h2>What has to change first</h2>
+    <div class="panel tbl-wrap"><table>
+      <thead><tr><th>Today</th><th>Why it blocks a GUI</th><th>Change</th></tr></thead>
+      <tbody>
+        <tr><td>Job IDs are logged and then forgotten</td><td>Nothing links a PBS job to an experiment. The UI can't draw a chain or say "job 2 failed".</td><td>Append each submission to <code>save_loc/jobs.jsonl</code>: id, mode, script path, depends_on, time. This also enables a <code>credit status</code> command.</td></tr>
+        <tr><td><code>_qsub</code>, <code>_load_pbs_config</code> and others call <code>sys.exit(1)</code> (7 in _submit.py, 5 in _plot.py)</td><td>One bad qsub would kill the server.</td><td>Raise typed exceptions. Only <code>main()</code> turns them into exit codes.</td></tr>
+        <tr><td><code>_build_pbs_script</code> runs <code>os.makedirs(save_loc/logs)</code></td><td>Previewing a script creates folders on /glade.</td><td>Make builders pure. Create folders at submit time.</td></tr>
+        <tr><td>Functions take <code>argparse.Namespace</code> and print or log results</td><td>The only output is text meant for a terminal.</td><td>Dataclass inputs and outputs: <code>SubmitOptions</code> → <code>JobPlan</code>. The CLI formats them. <code>_print_job_plan</code> becomes <code>job_plan()</code> plus a renderer.</td></tr>
+        <tr><td>PyYAML load and dump</td><td>Saving from a form would drop comments, section headers and the <code>&amp;data_sources</code> anchor.</td><td>Use ruamel.yaml for round-trip edits. This adds one dependency.</td></tr>
+        <tr><td>No timing in <code>training_log.csv</code></td><td>No ETA or seconds-per-epoch from the log alone.</td><td>Add <code>epoch_seconds</code> and a wall-clock column. In-epoch progress can come from parsing tqdm in <code>logs/*.o*</code>.</td></tr>
+      </tbody></table></div>
+  </section>
+
+  <section><h2>Recommended architecture</h2>
+    <p>A browser UI served by a new <code>credit ui</code> subcommand, running where the data and the scheduler are: a login node or workstation. It is not a desktop app, because configs, <code>/glade</code> paths and <code>qsub</code> only exist on the HPC side. Users reach it through an SSH tunnel, or with no tunnel at all through <code>jupyter-server-proxy</code> on NCAR's JupyterHub.</p>
+    <div class="diagram">${archSVG()}</div>
+    <p style="margin-top:12px"><b>Front end:</b> FastAPI (already a core dependency) with server-rendered templates and HTMX, plus vendored JS for charts and the YAML editor. That keeps the stack in Python with no Node build step, which suits a team of scientists, and the templates ship as package data. <b>Not Streamlit or Gradio:</b> their rerun-the-script model fits a single-page demo. It fights a multi-experiment app with long-running jobs, live logs and stateful forms.</p>
+  </section>
+
+  <section><h2>CLI → GUI map</h2>
+    <div class="panel tbl-wrap"><table>
+      <thead><tr><th>Command</th><th>Becomes</th><th>Notes</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">begin · init · convert</td><td>New experiment</td><td>Three ways to start one flow. The check runs live instead of after the last prompt, and an error links to its step.</td></tr>
+        <tr><td class="mono">check</td><td>Always-on panel, inline field messages</td><td>Static checks run on each change. <code>--deep</code> runs as a background task because it builds the model.</td></tr>
+        <tr><td class="mono">submit · train · preprocess · rollout · realtime</td><td>Launch tab</td><td>Target, mode and resources, a job plan with GPU-hours, a live script preview, and a submit confirmation. Known limits, such as rollout <code>--jobs N</code> repeating the work, appear where you choose them.</td></tr>
+        <tr><td class="faint">(none: tail, qstat, tensorboard)</td><td>Monitor tab and Experiments list</td><td>The largest new value. It reads <code>training_log.csv</code>, <code>logs/*.o*</code>, the jobs ledger and <code>qstat -f -F json</code>.</td></tr>
+        <tr><td class="mono">plot · metrics</td><td>Results tab</td><td>Quick-look maps from the checkpoint, plus WB2 scorecards once a rollout exists.</td></tr>
+        <tr><td class="mono">ask</td><td>Assistant drawer</td><td>Scoped to the open experiment's files. Bash calls need a click to approve.</td></tr>
+        <tr><td class="mono">rollout-ensemble</td><td class="faint">Not carried over</td><td>Deprecated in favour of <code>submit --mode rollout</code>.</td></tr>
+      </tbody></table></div>
+    <p style="margin-top:12px">One rule across every screen: <b>each action shows its CLI command</b> with a copy button. The UI teaches the CLI, results stay reproducible in batch scripts, and support threads can keep saying "run this".</p>
+  </section>
+
+  <section><h2>Roadmap</h2>
+    <div class="phases">
+      <div class="phase"><span class="eyebrow">Phase 0 · groundwork</span><p>CLI-only changes that pay off without a GUI.</p><ul><li>Move <code>credit/cli</code> logic into <code>credit/core</code> with dataclass inputs and outputs</li><li>Replace <code>sys.exit</code> with exceptions</li><li>Jobs ledger plus <code>credit status</code></li><li>Timing columns in training_log.csv</li></ul></div>
+      <div class="phase"><span class="eyebrow">Phase 1 · read-only monitor</span><p>Low risk, because it never writes.</p><ul><li><code>credit ui</code> with token auth on 127.0.0.1</li><li>Experiments list (scan for model.yml)</li><li>Curves, job chain, live log over SSE</li><li>JupyterHub proxy entry point</li></ul></div>
+      <div class="phase"><span class="eyebrow">Phase 2 · edit and launch</span><p>Writes configs and submits jobs.</p><ul><li>Config editor: forms plus YAML (ruamel)</li><li>Live <code>credit check</code></li><li>Launch tab with dry run, then submit</li><li>Resume a broken chain</li></ul></div>
+      <div class="phase"><span class="eyebrow">Phase 3 · full lifecycle</span><p>Starting and finishing experiments.</p><ul><li>New experiment flow (begin, init, convert)</li><li>Results: plot and metrics</li><li>Ask drawer</li><li>Block forms generated from constructor signatures</li></ul></div>
+    </div>
+  </section>
+
+  <section><h2>Risks and open questions</h2>
+    <div class="risk">
+      <div class="panel"><h3>Shared login nodes</h3><p>Bind to 127.0.0.1 only, with a random token like Jupyter's. Never 0.0.0.0, which <code>data_server.py</code> currently allows through permissive CORS. Check CISL policy on long-lived login-node processes. Polling <code>qstat</code> every 30 s is light, but running inside a JupyterHub session avoids the question.</p></div>
+      <div class="panel"><h3>The assistant can run commands</h3><p><code>credit ask</code>'s agent has a bash tool guarded by a blocklist. In a GUI that anyone can leave open, every command should need a click to approve, or the tool should start read-only.</p></div>
+      <div class="panel"><h3>Config fidelity</h3><p>There is no machine-readable schema, only <code>_check.py</code>. That is fine: forms cover the common keys, YAML covers the rest, and block forms can come from the constructor signatures that <code>_accepted_params()</code> already reads. Gen1 configs open read-only with a Convert button.</p></div>
+      <div class="panel"><h3>Docs drift found along the way</h3><p><code>docs/source/serve.md</code> documents <code>applications.api:app</code>, which doesn't exist. CLAUDE.md points at <code>gen_2/schema.py</code>, which is actually <code>channel_utils.py</code>. <code>credit init --model</code> picks the same template for both models. Worth fixing either way.</p></div>
+    </div>
+  </section>
+  </div>`;
+}
+function archSVG(){
+  const box = (x, y, w, h, cls, t, s, m) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" class="${cls}"/><text class="dg-t" x="${x+12}" y="${y+22}">${t}</text>${s ? `<text class="dg-s" x="${x+12}" y="${y+40}">${s}</text>` : ''}${m ? `<text class="dg-m" x="${x+12}" y="${y+58}">${m}</text>` : ''}`;
+  const arrow = (x1, y1, x2, y2, cls = 'dg-line', head = 'dg-arrow') => { const a = Math.atan2(y2-y1, x2-x1), L = 8; return `<path class="${cls}" d="M${x1},${y1}L${x2},${y2}"/><path class="${head}" d="M${x2},${y2}L${x2 - L*Math.cos(a-0.45)},${y2 - L*Math.sin(a-0.45)}L${x2 - L*Math.cos(a+0.45)},${y2 - L*Math.sin(a+0.45)}Z"/>`; };
+  return `<svg viewBox="0 0 960 400" role="img" aria-label="Architecture: browser to credit ui on the login node, sharing credit.core with the CLI">
+    ${box(16, 40, 180, 74, 'dg-box', 'Browser', 'laptop or JupyterHub tab', 'localhost:8765')}
+    <text class="dg-s" x="206" y="58">SSH tunnel, or</text><text class="dg-s" x="206" y="74">jupyter-server-proxy</text>
+    ${arrow(196, 86, 330, 86, 'dg-dash', 'dg-arrow-a')}
+    <rect x="320" y="18" width="380" height="260" rx="12" fill="none" stroke="var(--line-2)" stroke-dasharray="4 4"/>
+    <text class="dg-s" x="334" y="38">Login node or workstation (derecho6, casper)</text>
+    ${box(336, 50, 168, 74, 'dg-new', 'credit ui', 'FastAPI · HTMX · SSE', 'credit/ui/')}
+    ${box(520, 50, 164, 74, 'dg-box', 'credit CLI', 'argparse → print', 'credit/cli/')}
+    ${box(336, 170, 348, 92, 'dg-acc', 'credit.core (new, extracted)', 'check · build_config · plan_job · submit', 'runs · read_log · job_status · plot')}
+    ${arrow(420, 124, 420, 168)}${arrow(602, 124, 602, 168)}
+    ${box(740, 30, 204, 74, 'dg-box', 'save_loc on /glade', 'training_log.csv · checkpoint*.pt', 'logs/ · jobs.jsonl (new)')}
+    ${box(740, 130, 204, 74, 'dg-box', 'Scheduler', 'qsub · qstat -f -F json', 'sbatch · squeue')}
+    ${box(740, 300, 204, 74, 'dg-box', 'Compute nodes', 'torchrun train_gen2.py', 'writes save_loc each epoch')}
+    ${arrow(684, 196, 738, 80)}${arrow(684, 214, 738, 168)}
+    ${arrow(842, 204, 842, 298)}
+    <path class="dg-line" d="M944,338 C960,338 960,67 946,67"/>
+    <text class="dg-s" x="16" y="320">Green dashed: new code. Blue: logic moved out of credit/cli.</text>
+    <text class="dg-s" x="16" y="338">The CLI and the UI share one core, so they cannot disagree.</text>
+  </svg>`;
+}
+
+/* =====================================================================
+   Regions re-rendered on input (keeps focus in the field being edited)
+   ===================================================================== */
+const REGIONS = {
+  chart: () => lossChart(runById(S.runId)),
+  secnav: () => secNav(runById(S.runId)),
+  checkSummary: () => checkSummary(runById(S.runId)),
+  findings: () => findingsList(runById(S.runId)),
+  yaml: () => { const r = runById(S.runId); return yamlHTML(r.cfg, {findings: cfgFindings(r), only: S.cfgSection}); },
+  plan: () => planPanel(runById(S.runId)),
+  script: () => scriptHTML(runById(S.runId)),
+  queueErr: () => queueErr(),
+  jobsWarn: () => jobsWarn(),
+  leadLabel: () => leadLabel(),
+  wsum: wizSummary, wfind: wizFindings,
+  wyaml: () => yamlHTML(wizCfg(), {findings: runChecks(wizCfg(), {scalerMissing:true})}),
+};
+function refreshFieldMsgs(){
+  const r = runById(S.runId);
+  document.querySelectorAll('[data-region^="fmsg:"]').forEach(el => {
+    const path = el.dataset.region.slice(5); el.innerHTML = fieldMsg(r, path);
+    const wrap = el.closest('.field'); if (wrap){ wrap.classList.remove('has-e','has-w'); const c = fieldCls(r, path); if (c) wrap.classList.add(c); }
+  });
+}
+function afterRender(){
+  drawMaps();
+  const q = document.getElementById('l-q'); if (q) q.closest('.field').classList.toggle('has-e', !!queueClusterError(S.launch.queue, S.launch.target));
+}
+
+/* =====================================================================
+   Events
+   ===================================================================== */
+function setPath(obj, path, val){ const ks = path.split('.'); let o = obj; ks.slice(0, -1).forEach(k => { if (o[k] == null) o[k] = {}; o = o[k]; }); o[ks[ks.length-1]] = val; }
+function toast(msg){ S.toast = msg; render(); clearTimeout(toast.t); toast.t = setTimeout(() => { S.toast = null; render(); }, 3600); }
+
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]'); if (!el || el.tagName === 'FORM') return;
+  const a = el.dataset.act, v = el.dataset.v;
+  const r = runById(S.runId);
+  switch (a){
+    case 'mode': S.mode = v; store.set('studio-mode', v); window.scrollTo(0, 0); break;
+    case 'drawer': S.drawer = !S.drawer; break;
+    case 'run': S.view = 'run'; S.runId = el.dataset.id; S.tab = 'monitor'; S.launch = freshLaunch(runById(el.dataset.id)); S.cfgSection = 'trainer'; break;
+    case 'all': S.view = 'all'; break;
+    case 'new': S.view = 'new'; S.wiz = freshWiz(); break;
+    case 'tab': S.tab = v; break;
+    case 'metric': S.metric = v; break;
+    case 'sec': S.cfgSection = v; break;
+    case 'goto': { const sec = v.split('.')[0]; S.cfgSection = SECTIONS.includes(sec) ? sec : 'trainer'; render(); const f = document.getElementById('f-' + v) || document.querySelector(`[data-region="fmsg:${v}"]`); if (f){ f.scrollIntoView({block:'center', behavior:'smooth'}); if (f.focus) f.focus({preventScroll:true}); } return; }
+    case 'applyfix':
+      if (v === 'trainer.scheduler'){ const t = r.cfg.trainer.scheduler.scheduler_type; const acc = SCHED_ACCEPTS[t] || []; Object.keys(r.cfg.trainer.scheduler).forEach(k => { if (k !== 'scheduler_type' && !acc.includes(k)) delete r.cfg.trainer.scheduler[k]; }); toast(`Removed the arguments '${t}' doesn't accept.`); return; }
+      if (v === 'data.forecast_len'){ r.cfg.data.forecast_len = 1; toast('Set data.forecast_len to 1.'); return; }
+      break;
+    case 'goLaunch': S.tab = 'launch'; S.drawer = false; if (el.dataset.mode) S.launch.mode = el.dataset.mode; if (el.dataset.reload) { S.launch.mode = 'train'; S.launch.reload = true; } S.launch.confirm = false; window.scrollTo({top:0}); break;
+    case 'target': S.launch.target = v; S.launch.confirm = false; if (v === 'casper'){ S.launch.gpus = Math.min(S.launch.gpus, (CASPER_GPU_NODES[S.launch.gpuType]||[8])[0]); } break;
+    case 'lmode': S.launch.mode = v; S.launch.confirm = false; break;
+    case 'fixqueue': S.launch.queue = S.launch.target === 'casper' ? 'casper' : 'main'; break;
+    case 'askconfirm': S.launch.confirm = true; break;
+    case 'cancelconfirm': S.launch.confirm = false; break;
+    case 'submit': { const p = planFor(r); S.launch.confirm = false; toast(`Prototype: nothing was sent. The real UI would run qsub ${p.nJobs}× and record the job IDs in jobs.jsonl.`); return; }
+    case 'copy': { const done = () => toast('Copied.'); try { navigator.clipboard.writeText(v).then(done, () => toast('Copy blocked here. Select the command text instead.')); } catch(err){ toast('Copy blocked here. Select the command text instead.'); } return; }
+    case 'toast': toast(v); return;
+    case 'wstep': S.wiz.step = +v; break;
+    case 'wnext': S.wiz.step = Math.min(5, S.wiz.step + 1); break;
+    case 'wprev': S.wiz.step = Math.max(0, S.wiz.step - 1); break;
+    case 'wstart': S.wiz.start = v; break;
+    case 'wds': S.wiz.state.dataset = v; { const p = presetFor(v, S.wiz.state.resolution); S.wiz.state.timestep = p.timestep; } break;
+    case 'wres': S.wiz.state.resolution = v; break;
+    case 'wsys': S.wiz.system = v; Object.assign(S.wiz.state.pbs, v === 'casper' ? {conda:'credit-casper', ncpus:8, mem:'128GB', queue:'casper', nodes:1} : {conda:'credit-derecho', ncpus:64, mem:'480GB', queue:'main'}); if (v === 'derecho') delete S.wiz.state.pbs.gpu_type; break;
+    case 'wvar': { const list = el.dataset.d === '3' ? S.wiz.state.vars_3D : S.wiz.state.vars_2D; const i = list.indexOf(v); i >= 0 ? list.splice(i, 1) : list.push(v); break; }
+    case 'wsave': { const F = runChecks(wizCfg(), {scalerMissing:true}); if (F.some(f => f.severity === 'error')) { toast('Fix the errors in the check panel first.'); return; } toast(`Prototype: would write ${S.wiz.state.experiment}.yml and open it as a new experiment at the Preprocess stage.`); return; }
+    default: return;
+  }
+  render();
+});
+document.addEventListener('submit', e => {
+  if (e.target.dataset.act === 'askform'){ e.preventDefault(); const q = document.getElementById('askq').value.trim(); if (!q) return; (S.askLog[S.runId] ||= []).push(q); render(); const b = document.querySelector('.drawer-b'); if (b) b.scrollTop = b.scrollHeight; }
+});
+function onBind(e){
+  const el = e.target; const b = el.dataset.bind; if (!b) return;
+  const [scope, path] = b.split(':');
+  let val = el.type === 'checkbox' ? el.checked : el.type === 'number' || el.type === 'range' ? (el.value === '' ? null : +el.value) : el.value;
+  const r = runById(S.runId);
+  if (scope === 'cfg'){
+    setPath(r.cfg, path, val);
+    refreshFieldMsgs(); refreshRegions();
+  } else if (scope === 'launch'){
+    S.launch[path] = val; S.launch.confirm = false;
+    if (path === 'gpuType') { render(); return; }
+    refreshRegions();
+  } else if (scope === 'results'){
+    S.results[path] = val; if (path === 'field') { render(); return; } refreshRegions();
+  } else if (scope === 'wiz'){
+    setPath(S.wiz.state, path, val);
+    if (path === 'experiment'){ S.wiz.state.save_loc = `/glade/derecho/scratch/$USER/${val}`; S.wiz.state.pbs.job_name = val; const sl = document.getElementById('w-sl'); if (sl) sl.value = S.wiz.state.save_loc; }
+    refreshRegions();
+  }
+}
+document.addEventListener('input', onBind);
+document.addEventListener('change', e => {
+  if (e.target.dataset.bind === 'launch:nodes') { render(); return; }
+  if (e.target.tagName === 'SELECT' || e.target.type === 'checkbox' || e.target.type === 'date') onBind(e);
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.drawer){ S.drawer = false; render(); } });
+
+render();
+</script>
+
+</body></html>

@@ -1,0 +1,8 @@
+node_modules/
+.fake-studio/
+.backups/
+*.tsbuildinfo
+.ruff_cache/
+.claude/
+dist/
+.DS_Store
