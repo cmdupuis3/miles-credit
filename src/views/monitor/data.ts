@@ -99,6 +99,12 @@ function fromSnapshot(run: RunSnapshot): LiveProgress | null {
   };
 }
 
+/** A train.progress event's loss: its window mean when it carries one, else the plain value. */
+function progressLoss(d: Record<string, unknown>): number | null {
+  const loss = d.loss as { mean?: unknown } | number | undefined;
+  return typeof loss === 'object' && loss !== null ? toNum(loss.mean) : toNum(loss);
+}
+
 /** The epoch in progress: from the snapshot, then from each train.progress event. */
 export function useLiveProgress(run: RunSnapshot, feed: RunFeed): LiveProgress | null {
   const [p, setP] = useState<LiveProgress | null>(() => fromSnapshot(run));
@@ -112,7 +118,6 @@ export function useLiveProgress(run: RunSnapshot, feed: RunFeed): LiveProgress |
 
   useEffect(() => feed.on('train.progress', (ev) => {
     const d = ev.data as Record<string, unknown>;
-    const loss = d.loss as { mean?: unknown } | number | undefined;
     const epoch = toNum(d.epoch);
     const batch = toNum(d.batch);
     const batches = toNum(d.batches);
@@ -127,7 +132,7 @@ export function useLiveProgress(run: RunSnapshot, feed: RunFeed): LiveProgress |
       const r = rate ?? (cur && cur.epoch === epoch ? cur.rate : null);
       return {
         epoch, batch, batches,
-        loss: typeof loss === 'object' && loss !== null ? toNum(loss.mean) : toNum(loss),
+        loss: progressLoss(d),
         lossEpoch: toNum(d.loss_epoch),
         lr: toNum(d.lr),
         gradNorm: toNum(d.grad_norm),
@@ -198,8 +203,7 @@ export function useProgressPoints(run: RunSnapshot, feed: RunFeed): ProgressPoin
     const bs = toNum(d.batches);
     if (e === null || b === null || !bs) return;
     const x = e + Math.min(1, b / bs);
-    const loss = d.loss as { mean?: unknown } | number | undefined;
-    const y = typeof loss === 'object' && loss !== null ? toNum(loss.mean) : toNum(loss);
+    const y = progressLoss(d);
     setPts((cur) => {
       if (cur.x.length && x <= cur.x[cur.x.length - 1]!) return cur;
       return { x: [...cur.x, x], loss: [...cur.loss, y], lr: [...cur.lr, toNum(d.lr)] };

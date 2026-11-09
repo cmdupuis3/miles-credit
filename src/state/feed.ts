@@ -61,8 +61,3 @@ export function useRunFeed(runId: string, live: boolean): RunFeed {
   }, [feed, live]);
   return feed;
 }
-
-/** Subscribe a handler for the component's lifetime. */
-export function useFeedEvent(feed: RunFeed, type: string, fn: Handler, deps: unknown[] = []): void {
-  useEffect(() => feed.on(type, fn), [feed, type, ...deps]);
-}

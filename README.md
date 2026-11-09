@@ -63,7 +63,7 @@ src/
   components/ top bar, rail, Connect dialog, plan view, shared bits
   views/      All experiments, Experiment (Monitor, Config, Launch, Results, Files), Approvals, New experiment
   charts/     a uPlot wrapper themed from the CSS tokens
-  styles/     sketch.css (the sketch's CSS, tokenized) and gui.css (what the GUI adds)
+  styles/     base.css (the sketch's CSS, tokenized) and gui.css (what the GUI adds)
 dev/          fake_studio.py
 scripts/      gen_types.py
 ```

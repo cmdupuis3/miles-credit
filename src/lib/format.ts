@@ -14,10 +14,6 @@ export function toNum(v: unknown): number | null {
   return Number.isNaN(n) ? null : n;
 }
 
-export function isFiniteNum(v: unknown): v is number {
-  return typeof v === 'number' && Number.isFinite(v);
-}
-
 /** Three significant digits, as the sketch shows metrics: 0.453, 1.60, 24.4, 61.1, 1240. */
 export function sig(v: unknown, digits = 3): string {
   const n = toNum(v);
@@ -155,21 +151,11 @@ export function basename(p: string | null | undefined): string {
   return t.slice(t.lastIndexOf('/') + 1);
 }
 
-export function dirname(p: string): string {
-  const t = p.replace(/\/+$/, '');
-  const i = t.lastIndexOf('/');
-  return i <= 0 ? '/' : t.slice(0, i);
-}
-
 /** `p` relative to `root`, when it is inside it. */
 export function relTo(p: string, root: string | null | undefined): string {
   if (!root) return p;
   const r = root.replace(/\/+$/, '') + '/';
   return p.startsWith(r) ? p.slice(r.length) : p;
-}
-
-export function plural(n: number, one: string, many = `${one}s`): string {
-  return `${n} ${n === 1 ? one : many}`;
 }
 
 /** Quote one shell word when it needs it, for the CLI lines the GUI builds itself. */

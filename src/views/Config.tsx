@@ -22,8 +22,8 @@ import {
   touchedSections, type Path, type Section,
 } from '../lib/yamlops';
 import { dumpSection, parseConfig } from '../lib/yamlparse';
-import { draftKey, drafts, dropDraft, opsOf, putDraft, type Draft } from '../state/drafts';
 import { report } from '../state/report';
+import { draftKey, drafts, dropDraft, opsOf, putDraft, type Draft } from '../state/drafts';
 import { now } from '../state/store';
 
 function newDraft(base: ConfigText): Draft {

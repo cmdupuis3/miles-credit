@@ -67,12 +67,3 @@ export function showNote(seq: number, at: string, data: Record<string, unknown>)
   const tab = TABS.includes(data.tab as Tab) ? (data.tab as Tab) : 'monitor';
   return { seq, runId, saveLoc, tab, note: typeof data.note === 'string' ? data.note : '', at };
 }
-
-/** The experiment a banner points at: the one holding the run, else the one at the save_loc. */
-export function showTarget(n: ShowNote, list: Experiment[]): Experiment | null {
-  if (n.runId) {
-    const x = list.find((e) => e.runs.some((r) => r.run_id === n.runId));
-    if (x) return x;
-  }
-  return n.saveLoc ? list.find((e) => e.saveLoc === n.saveLoc) ?? null : null;
-}

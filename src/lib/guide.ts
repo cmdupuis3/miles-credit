@@ -2,7 +2,7 @@
 // on the page the person has open, and how to name it. components/GuideHalo.tsx draws it; state/guide.ts pops it.
 
 import type { GuideStep } from '../api/types.gen';
-import type { Experiment, Tab } from './experiments';
+import { findExperiment, type Experiment, type Tab } from './experiments';
 import { TAB_LABEL } from './bridge';
 import type { Route } from './router';
 
@@ -21,15 +21,6 @@ export function tabFor(target: string): Tab {
   return 'monitor';
 }
 
-/** The experiment a step names, by run or save_loc. */
-export function stepExperiment(s: Pick<GuideStep, 'run_id' | 'save_loc'>, list: Experiment[]): Experiment | null {
-  if (s.run_id) {
-    const x = list.find((e) => e.runs.some((r) => r.run_id === s.run_id));
-    if (x) return x;
-  }
-  return s.save_loc ? list.find((e) => e.saveLoc === s.save_loc) ?? null : null;
-}
-
 export type Placement = { here: true } | { here: false; go: Route | null; where: string };
 
 /** Is the step's element on the page the person has open? If not, where to go for it. */
@@ -39,7 +30,7 @@ export function placement(s: GuideStep, r: Route, list: Experiment[]): Placement
     return r.view === 'approvals' ? { here: true } : { here: false, go: { view: 'approvals' }, where: 'Approvals' };
   }
   if (!experimentPage(t)) return { here: true };
-  const x = stepExperiment(s, list);
+  const x = findExperiment(list, s.run_id, s.save_loc);
   const tab = tabFor(t);
   const onTab = (key: string) => r.view === 'exp' && r.key === key && (t.startsWith('tab:') || r.tab === tab);
   if (x) {
@@ -58,7 +49,7 @@ export function placement(s: GuideStep, r: Route, list: Experiment[]): Placement
 export function marks(el: { getAttribute(n: string): string | null }, s: GuideStep, list: Experiment[]): boolean {
   if (el.getAttribute('data-guide') !== s.target) return false;
   if (s.target !== 'experiment') return true;
-  return el.getAttribute('data-guide-key') === stepExperiment(s, list)?.key;
+  return el.getAttribute('data-guide-key') === findExperiment(list, s.run_id, s.save_loc)?.key;
 }
 
 const NAMES: Record<string, string> = {
@@ -72,7 +63,7 @@ const NAMES: Record<string, string> = {
 /** How the guide bar names a step: "the Config tab", "the num_epoch field", "Save". */
 export function stepName(s: GuideStep, list: Experiment[]): string {
   const t = s.target;
-  if (t === 'experiment') return stepExperiment(s, list)?.name ?? 'the experiment';
+  if (t === 'experiment') return findExperiment(list, s.run_id, s.save_loc)?.name ?? 'the experiment';
   if (t.startsWith('tab:')) return `the ${TAB_LABEL[t.slice(4) as Tab] ?? t.slice(4)} tab`;
   if (t.startsWith('field:')) return `the ${t.slice(6).split('.').pop()} field`;
   if (t.startsWith('approval:')) return 'the approval';

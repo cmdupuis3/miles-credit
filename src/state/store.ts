@@ -7,7 +7,7 @@ import { api, ApiError, setUnauthorizedHandler } from '../api/client';
 import { openStream, type StreamStatus } from '../api/events';
 import type { Approval, Hello } from '../api/extra';
 import type { ConnectionStatus, HostInfo, LocalEvent, RunSnapshot } from '../api/types.gen';
-import { groupExperiments } from '../lib/experiments';
+import { groupExperiments, type Experiment } from '../lib/experiments';
 import { parseTime } from '../lib/format';
 
 export interface HostView extends ConnectionStatus {
@@ -38,6 +38,18 @@ export const now = signal(Date.now());
 
 export const experiments = computed(() => groupExperiments(runs.value, approvals.value));
 export const pendingApprovals = computed(() => approvals.value.filter((a) => a.state === 'pending'));
+
+/** Which run each experiment's tabs show, when the person picked one from the run menu; else its focus run. */
+const picked = signal<Record<string, string>>({});
+
+export function selectedRun(x: Experiment): RunSnapshot {
+  const id = picked.value[x.key];
+  return x.runs.find((r) => r.run_id === id) ?? x.focus;
+}
+
+export function pickRun(x: Experiment, runId: string): void {
+  picked.value = { ...picked.value, [x.key]: runId };
+}
 
 /** Rarely-used: a request that only reads the studio's cache (never waits on HPC). */
 const CACHE_ONLY = 1e9;

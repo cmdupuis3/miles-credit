@@ -95,10 +95,8 @@ export const api = {
   hosts: () => get<HostInfo[]>('/api/hosts'),
   connection: () => get<ConnectionStatus[]>('/api/connection'),
   sync: (body: SyncRequest = {}) => post<SyncReport[]>('/api/sync', body),
-  system: (host?: string) => get<Record<string, unknown>>('/api/system', { host }),
 
   runs: (q: { host?: string; states?: string[]; max_age_s?: number } = {}) => get<RunSnapshot[]>('/api/runs', q),
-  run: (id: string, max_age_s?: number) => get<RunSnapshot>(`/api/runs/${enc(id)}`, { max_age_s }),
   metrics: (id: string, q: MetricsQuery, signal?: AbortSignal) =>
     get<Metrics>(`/api/runs/${enc(id)}/metrics`, { ...q }, signal),
   runEvents: (id: string, q: { after?: number; types?: string[]; limit?: number } = {}) =>
@@ -129,7 +127,6 @@ export const api = {
   loginContinue: (host: string, loginId: string, body: { responses?: string[]; trust_host_key?: boolean }) =>
     post<LoginStep>(`/api/hosts/${enc(host)}/login/${enc(loginId)}`, body),
   logout: (host: string) => post<{ ok: boolean }>(`/api/hosts/${enc(host)}/logout`),
-  loginLink: () => post<{ url: string; expires_in_s: number }>('/api/login-link'),
 
   /** The activity log both the person and Claude write (DESIGN §5.10), newest first. */
   activity: (q: { limit?: number; before?: number } = {}) => get<ActivityPage>('/api/activity', q),

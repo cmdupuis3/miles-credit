@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RunSnapshot } from '../api/types.gen';
-import { draftText, focusOf, showNote, showTarget, viewText } from './bridge';
-import { groupExperiments } from './experiments';
+import { draftText, focusOf, showNote, viewText } from './bridge';
+import { findExperiment, groupExperiments } from './experiments';
 
 function run(p: Partial<RunSnapshot>): RunSnapshot {
   return {
@@ -44,9 +44,10 @@ describe('the bridge', () => {
   it('points banners at the experiment holding the run, and drops malformed ones', () => {
     const n = showNote(7, '2026-11-05T10:00:00Z', { run_id: 'roll-1', tab: 'results', note: 'look' })!;
     expect(n).toMatchObject({ seq: 7, runId: 'roll-1', tab: 'results', note: 'look' });
-    expect(showTarget(n, [x!])?.key).toBe('/s/exp');
+    expect(findExperiment([x!], n.runId, n.saveLoc)?.key).toBe('/s/exp');
     expect(showNote(8, '', { tab: 'monitor' })).toBeNull();
     expect(showNote(9, '', { save_loc: '/s/exp', tab: 'dashboard' })?.tab).toBe('monitor');
-    expect(showTarget(showNote(10, '', { run_id: 'nope' })!, [x!])).toBeNull();
+    const nope = showNote(10, '', { run_id: 'nope' })!;
+    expect(findExperiment([x!], nope.runId, nope.saveLoc)).toBeNull();
   });
 });

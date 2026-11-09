@@ -155,6 +155,7 @@ describe('router', () => {
 });
 
 describe('logs', () => {
+  const mark = { offset: 100, path: '/l/5014.log', tail: 'a\nb\nc\n' };
   it('drops live appends the first read already had', () => {
     let o = dropOverlap('line 1\nline 2\nline 3\n', 'line 2\nline 3\n');
     expect(o.add).toBe('');
@@ -163,10 +164,6 @@ describe('logs', () => {
     expect(dropOverlap('a\nb\n', 'b\nc\n')).toEqual({ add: 'c\n', tail: null });
     expect(dropOverlap(null, 'x')).toEqual({ add: 'x', tail: null });
   });
-});
-
-describe('log appends after a read', () => {
-  const mark = { offset: 100, path: '/l/5014.log', tail: 'a\nb\nc\n' };
   it('drop appends the read already had, by offset', () => {
     expect(admitAppend(mark, { text: 'b\nc\n', path: '/l/5014.log', start: 90, offset: 100 }))
       .toEqual({ add: '', mark });

@@ -76,10 +76,6 @@ export function runLabel(r: Pick<RunSnapshot, 'kind' | 'state'>): string {
   return VERB[r.kind]?.[r.state] ?? STATE_LABEL[r.state] ?? r.state;
 }
 
-export function stateLabel(state: RunState): string {
-  return STATE_LABEL[state] ?? state;
-}
-
 export function whereOf(r: RunSnapshot): string {
   const t = r.target ?? {};
   const cluster = typeof t.cluster === 'string' && t.cluster ? t.cluster : r.host;
@@ -157,6 +153,16 @@ export function groupExperiments(runs: RunSnapshot[], approvals: Approval[] = []
     });
   }
   return sortExperiments(out);
+}
+
+/** The experiment holding the run, else the one at the save_loc. */
+export function findExperiment(list: Experiment[], runId: string | null | undefined,
+  saveLoc: string | null | undefined): Experiment | null {
+  if (runId) {
+    const x = list.find((e) => e.runs.some((r) => r.run_id === runId));
+    if (x) return x;
+  }
+  return saveLoc ? list.find((e) => e.saveLoc === saveLoc) ?? null : null;
 }
 
 /** Needs-you first (failed, stopped, a health flag, an approval), then running, then the rest by last update. */

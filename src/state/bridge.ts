@@ -10,8 +10,7 @@ import { editablePath } from '../lib/experiments';
 import { href, route } from '../lib/router';
 import { draftKey, drafts, opsOf } from './drafts';
 import { report } from './report';
-import { selectedRun } from './selection';
-import { experiments, onGlobalEvent } from './store';
+import { experiments, onGlobalEvent, selectedRun } from './store';
 
 const HEARTBEAT_MS = 30_000; // the studio counts a tab as open for 75 s after a visible report
 const FOCUS_SETTLE_MS = 400;

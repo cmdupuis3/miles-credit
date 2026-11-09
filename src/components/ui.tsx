@@ -62,17 +62,6 @@ export function Cli({ cmd, title }: { cmd: string | null | undefined; title?: st
   );
 }
 
-export function PathValue({ label, value }: { label: string; value: string | null | undefined }) {
-  if (!value) return null;
-  return (
-    <span class="path">
-      <span>{label}</span>
-      <code title={value}>{value}</code>
-      <CopyButton text={value} />
-    </span>
-  );
-}
-
 // ---- states ------------------------------------------------------------------------
 
 export function Pill({ tone, children, title }: { tone: Tone; children: ComponentChildren; title?: string }) {

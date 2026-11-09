@@ -100,17 +100,6 @@ export function shortName(name: string): string | null {
   return SHORT[name] ?? null;
 }
 
-/** The best (lowest) finite value of `column` and its row. */
-export function bestRow(rows: Row[], column: string): { row: Row; value: number } | null {
-  let best: { row: Row; value: number } | null = null;
-  for (const row of rows) {
-    const v = toNum(row[column]);
-    if (v === null || !Number.isFinite(v)) continue;
-    if (!best || v < best.value) best = { row, value: v };
-  }
-  return best;
-}
-
 /** A train run's loss over its last epochs, for a sparkline: the snapshot carries it (DESIGN §9 gap 12), so the
  * All experiments table needs no metrics reads. `last` is the newest value, the one `latest_epoch` has. */
 export function lossTail(run: RunSnapshot | null): { metric: string; values: (number | null)[]; last: number | null } | null {

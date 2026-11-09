@@ -429,16 +429,6 @@ export interface SyncRequest {
   run_ids?: string[] | null;
 }
 
-export interface AdoptRequest {
-  host?: string | null;
-  save_loc: string;
-  config?: string | null;
-  kind?: "preprocess" | "train" | "rollout" | "realtime";
-  name?: string | null;
-  job_ids?: string[] | null;
-  scheduler?: "pbs" | "slurm" | "local";
-}
-
 export interface CheckRequest {
   host?: string | null;
   path?: string | null;
@@ -455,21 +445,6 @@ export interface EditRequest {
   check?: boolean;
 }
 
-export interface WriteRequest {
-  host?: string | null;
-  path: string;
-  text: string;
-  if_sha256?: string | null;
-  check?: boolean;
-}
-
-export interface CreateConfigRequest {
-  host?: string | null;
-  path: string;
-  state: Record<string, unknown>;
-  write?: boolean;
-}
-
 export interface CopyTemplateRequest {
   host?: string | null;
   name: string;
@@ -482,14 +457,6 @@ export interface ConvertRequest {
   path: string;
   output?: string | null;
   answers?: Record<string, unknown> | null;
-}
-
-export interface RenderRequest {
-  fields: string[];
-  level?: number;
-  checkpoint?: string | null;
-  sample_date?: string | null;
-  denorm?: boolean;
 }
 
 /** An activity entry. The actor comes from the authentication, not the body (Amendment 10). */

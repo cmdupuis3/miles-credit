@@ -28,8 +28,8 @@ OUT = HERE.parent / "src" / "api" / "types.gen.ts"
 
 REQUEST_MODELS = [
     "ApprovalRequest", "DecideRequest", "StartRequest", "PlanRequest", "CancelRequest", "ResumeRequest", "SyncRequest",
-    "AdoptRequest", "CheckRequest", "EditRequest", "WriteRequest", "CreateConfigRequest", "CopyTemplateRequest",
-    "ConvertRequest", "RenderRequest", "ActivityRequest", "FocusRequest", "ShowRequest", "GuideRequest", "GuidePopRequest",
+    "CheckRequest", "EditRequest", "CopyTemplateRequest", "ConvertRequest", "ActivityRequest", "FocusRequest",
+    "ShowRequest", "GuideRequest", "GuidePopRequest",
 ]
 ALIASES = ["RunKind", "RunState", "JobStateName", "HealthFlag", "Severity", "ConnectionState"]
 
