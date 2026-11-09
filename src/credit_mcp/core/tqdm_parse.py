@@ -14,8 +14,8 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field
-from typing import Any
 
+from .timeutil import num as _num
 from .timeutil import parse_hms
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
@@ -28,15 +28,6 @@ _BAR = re.compile(
 _NOTOTAL = re.compile(
     r"(?P<n>\d+)it\s*\[(?P<elapsed>[\d:]+)(?:,\s*(?P<rate>[\d.?]+|\?)\s*(?P<unit>it/s|s/it))?"
 )
-
-
-def _num(s: str | None) -> float | None:
-    if s is None:
-        return None
-    try:
-        return float(s)
-    except ValueError:
-        return None
 
 
 def _count(s: str | None) -> int | None:
@@ -75,9 +66,6 @@ class TqdmFrame:
     @property
     def nan(self) -> bool:
         return self.loss is not None and not math.isfinite(self.loss)
-
-    def as_dict(self) -> dict[str, Any]:
-        return {k: v for k, v in self.__dict__.items() if k != "raw"}
 
 
 def clean_frame(text: str) -> str:

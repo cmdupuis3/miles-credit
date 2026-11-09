@@ -75,6 +75,20 @@ def parse_hms(value: object) -> float | None:
     return days * 86400 + total
 
 
+def num(value: object) -> float | None:
+    """A number or a numeric string as a float; None for anything else (bools included)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return None
+    return None
+
+
 def fmt_hms(seconds: float | None, with_seconds: bool = False) -> str | None:
     if seconds is None:
         return None

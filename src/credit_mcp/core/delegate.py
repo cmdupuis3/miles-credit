@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from ..models import ConnectionStatus
-from .settings import HostProfile, credit_mcp_home
+from .settings import HostProfile, Settings, credit_mcp_home
 from .timeutil import iso, utcnow
 from .transport import Stream, Transport, TransportError
 
@@ -109,7 +109,7 @@ class StudioDelegateTransport(Transport):
         if info is None:
             return None
         try:
-            token = (self.home / "token").read_text().strip()
+            token = Settings(home=self.home).token_path.read_text().strip()
         except OSError:
             return None
         return (info["url"].rstrip("/"), token) if token else None

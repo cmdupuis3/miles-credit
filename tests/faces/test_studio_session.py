@@ -1,4 +1,4 @@
-"""S2 / CONTRACTS A7 on the HTTP side: login endpoints, /api/remote delegation, studio.json, the Connect dialog.
+"""S2 / CONTRACTS A7 on the HTTP side: login endpoints, /api/remote delegation, studio.json.
 
 Everything runs in one event loop through httpx2's ASGI transport (no port is bound).
 """
@@ -168,14 +168,6 @@ def test_login_body_errors_never_echo_input(client):
     assert r.status_code == 400 and secret not in r.text
 
 
-def test_index_has_connect_dialog(client):
-    browser_session(client)
-    page = client.get("/").text
-    for needle in ("/api/connection", "/login'", "/logout", "trust_host_key", "'password'", "Disconnect"):
-        assert needle in page
-    assert "<script src" not in page and "cdn" not in page.lower() and TOKEN not in page
-
-
 # ---- the real thing: login over HTTP, then delegation -----------------------------------------
 
 
@@ -312,7 +304,7 @@ async def test_claude_asks_the_studio_approves(env, server):
         assert (await http_login(c, app))["state"] == "connected"
         # The token alone can't write, even through the raw verb endpoint.
         with pytest.raises(ServiceError) as e:
-            await stdio.write_config(str(cfg), "x: 1\n", check=False)
+            await stdio._remote(HOST).write(str(cfg), "x: 1\n", if_sha256=None)
         assert e.value.code == "approval_required"
         call = asyncio.create_task(mcp.call_tool("edit_config", {
             "path": str(cfg), "ops": [{"op": "set", "path": "trainer.num_epoch", "value": 9}], "check": False}))

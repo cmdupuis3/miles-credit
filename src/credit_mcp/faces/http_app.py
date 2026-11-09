@@ -9,7 +9,7 @@ Routes:
                 `/` from a page of its own (a same-site navigation, so the SameSite=Strict cookie is sent)
 - `/api/login-link`: POST, session only: a one-time login URL for another browser
 - `/`           the CREDIT Studio GUI (`static/gui/`, built from cmd/credit-gui) with a strict CSP; without a build,
-                a minimal run list and the Connect dialog for `inproc` hosts
+                a placeholder page that says how to build it
 - `/assets/*`   the GUI's scripts, styles and fonts (same auth as everything else)
 - `/api/hosts/{host}/login[/{login_id}]`, `/api/hosts/{host}/logout`: the in-process SSH login (CONTRACTS A7.2)
 - `/api/remote/{host}`: one credit.remote verb over the studio's session, for other credit-mcp processes (A7.3)
@@ -53,7 +53,7 @@ from credit_mcp.core.delegate import remove_studio_info, write_studio_info
 from credit_mcp.models import GUIDE_MAX_STEPS, EditOp, GuideStepIn, RunKind
 from credit_mcp.service_api import ServiceAPI, ServiceError
 
-from .mcp_server import build_server
+from .mcp_server import _aclosing, build_server
 
 logger = logging.getLogger(__name__)
 
@@ -133,15 +133,6 @@ class SyncRequest(_Body):
     run_ids: list[str] | None = None
 
 
-class AdoptRequest(_Body):
-    save_loc: str
-    config: str | None = None
-    kind: RunKind = "train"
-    name: str | None = None
-    job_ids: list[str] | None = None
-    scheduler: Literal["pbs", "slurm", "local"] = "pbs"
-
-
 class CheckRequest(_Body):
     path: str | None = None
     yaml_text: str | None = None
@@ -154,19 +145,6 @@ class EditRequest(_Body):
     write: bool = True
     if_sha256: str | None = None
     check: bool = True
-
-
-class WriteRequest(_Body):
-    path: str
-    text: str
-    if_sha256: str | None = None
-    check: bool = True
-
-
-class CreateConfigRequest(_Body):
-    path: str
-    state: dict[str, Any]
-    write: bool = True
 
 
 class CopyTemplateRequest(_Body):
@@ -185,14 +163,6 @@ class RemoteRequest(BaseModel):
     verb: str
     request: dict[str, Any] | None = None
     timeout_s: float | None = None
-
-
-class RenderRequest(BaseModel):
-    fields: list[str]
-    level: int = 0
-    checkpoint: str | None = None
-    sample_date: str | None = None
-    denorm: bool = True
 
 
 class ActivityRequest(BaseModel):
@@ -538,10 +508,6 @@ class _GuiAssets:
         await self.files(scope, receive, send)
 
 
-def _aclosing(stream: Any) -> Any:
-    return contextlib.aclosing(stream) if hasattr(stream, "aclose") else contextlib.nullcontext(stream)
-
-
 # ---------------------------------------------------------------------------
 # The app
 # ---------------------------------------------------------------------------
@@ -639,19 +605,6 @@ def create_app(
     async def system(r: Request) -> Any:
         return await s.describe_system(r.query_params.get("host"))
 
-    async def components(r: Request) -> Any:
-        return await s.list_components(host=r.query_params.get("host"), kind=r.query_params.get("kind"))
-
-    async def component(r: Request) -> Any:
-        return await s.describe_component(r.path_params["kind"], r.path_params["key"], host=r.query_params.get("host"))
-
-    async def docs(r: Request) -> Any:
-        return await s.list_docs(r.query_params.get("host"))
-
-    async def doc(r: Request) -> Any:
-        return {"page": r.path_params["page"], "text": await s.read_doc(r.path_params["page"],
-                                                                         host=r.query_params.get("host"))}
-
     async def examples(r: Request) -> Any:
         return await s.list_examples(r.query_params.get("host"))
 
@@ -675,11 +628,6 @@ def create_app(
     async def run_events(r: Request) -> Any:
         q = r.query_params
         return await s.get_events(run_id=r.path_params["run_id"], after=_int(q.get("after"), 0) or 0,
-                                  types=_csv(q.get("types")), limit=_int(q.get("limit"), 500) or 500)
-
-    async def all_events(r: Request) -> Any:
-        q = r.query_params
-        return await s.get_events(run_id=q.get("run_id"), after=_int(q.get("after"), 0) or 0,
                                   types=_csv(q.get("types")), limit=_int(q.get("limit"), 500) or 500)
 
     async def logs(r: Request) -> Any:
@@ -706,20 +654,6 @@ def create_app(
         b = await _body(r, ResumeRequest)
         return await s.resume_run(r.path_params["run_id"], options=b.options)
 
-    async def render(r: Request) -> Any:
-        b = await _body(r, RenderRequest)
-        return await s.render_fields(r.path_params["run_id"], b.fields, level=b.level, checkpoint=b.checkpoint,
-                                     sample_date=b.sample_date, denorm=b.denorm)
-
-    async def adopt(r: Request) -> Any:
-        session_only(r, "Adopting a run")
-        b = await _body(r, AdoptRequest)
-        res = await s.adopt_run(b.save_loc, config=b.config, kind=b.kind, name=b.name, job_ids=b.job_ids,
-                                scheduler=b.scheduler, host=b.host)
-        await did(r, "run.adopted", f"Adopted {b.save_loc} as run {res.run_id}", run_id=res.run_id,
-                  save_loc=b.save_loc, host=res.host)  # fmt: skip
-        return res
-
     async def plan(r: Request) -> Any:
         b = await _body(r, PlanRequest)
         return await s.plan_run(b.kind, b.config, scheduler=b.scheduler, cluster=b.cluster, options=b.options,
@@ -739,13 +673,6 @@ def create_app(
             raise ValueError("path is required")
         return await s.read_config(path, host=r.query_params.get("host"))
 
-    async def config_write(r: Request) -> Any:
-        session_only(r, "Writing a config")
-        b = await _body(r, WriteRequest)
-        res = await s.write_config(b.path, b.text, if_sha256=b.if_sha256, check=b.check, host=b.host)
-        await did(r, "config.saved", f"Saved {b.path} (edited as text)", path=b.path, host=b.host)
-        return res
-
     async def config_check(r: Request) -> Any:
         b = await _body(r, CheckRequest)
         return await s.check_config(path=b.path, yaml_text=b.yaml_text, deep=b.deep, host=b.host)
@@ -759,14 +686,6 @@ def create_app(
             n = len(b.ops)
             await did(r, "config.saved", f"Saved {n} change{'' if n == 1 else 's'} to {b.path}", path=b.path,
                       host=b.host, data={"ops": [o.model_dump(mode="json") for o in b.ops[:30]]})  # fmt: skip
-        return res
-
-    async def config_create(r: Request) -> Any:
-        session_only(r, "Creating a config")
-        b = await _body(r, CreateConfigRequest)
-        res = await s.create_config(b.path, b.state, write=b.write, host=b.host)
-        if b.write:
-            await did(r, "config.created", f"Created {b.path}", path=b.path, host=b.host)
         return res
 
     async def config_copy(r: Request) -> Any:
@@ -934,14 +853,8 @@ def create_app(
         Route("/api/connection", E(connection)),
         Route("/api/sync", E(sync), methods=["POST"]),
         Route("/api/system", E(system)),
-        Route("/api/components", E(components)),
-        Route("/api/components/{kind}/{key}", E(component)),
-        Route("/api/docs", E(docs)),
-        Route("/api/docs/{page}", E(doc)),
         Route("/api/examples", E(examples)),
-        Route("/api/events", E(all_events)),
         Route("/api/runs", E(runs)),
-        Route("/api/runs/adopt", E(adopt), methods=["POST"]),
         Route("/api/runs/{run_id}", E(run)),
         Route("/api/runs/{run_id}/metrics", E(metrics)),
         Route("/api/runs/{run_id}/events", E(run_events)),
@@ -950,14 +863,11 @@ def create_app(
         Route("/api/runs/{run_id}/diagnosis", E(diagnosis)),
         Route("/api/runs/{run_id}/cancel", E(cancel), methods=["POST"]),
         Route("/api/runs/{run_id}/resume", E(resume), methods=["POST"]),
-        Route("/api/runs/{run_id}/render", E(render), methods=["POST"]),
         Route("/api/plans", E(plan), methods=["POST"]),
         Route("/api/plans/{plan_id}/start", E(start), methods=["POST"]),
         Route("/api/configs", E(config_read)),
-        Route("/api/configs", E(config_write), methods=["PUT"]),
         Route("/api/configs/check", E(config_check), methods=["POST"]),
         Route("/api/configs/edit", E(config_edit), methods=["POST"]),
-        Route("/api/configs/create", E(config_create), methods=["POST"]),
         Route("/api/configs/copy-template", E(config_copy), methods=["POST"]),
         Route("/api/configs/convert", E(config_convert), methods=["POST"]),
         Route("/api/files", E(files)),
@@ -1012,223 +922,18 @@ def create_app(
 
 INDEX_HTML = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CREDIT Studio</title>
-<style>
-:root{--bg:#fff;--fg:#1d2330;--muted:#5d6676;--line:#d9dee7;--accent:#1f5fbf;--bad:#b42318;--ok:#067647;--panel:#f6f8fb}
-@media (prefers-color-scheme:dark){:root{--bg:#15181e;--fg:#e6e9ef;--muted:#9aa3b2;--line:#2c323d;--accent:#7aa7ff;
---bad:#ff8a80;--ok:#6fd49b;--panel:#1c2028}}
-body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,sans-serif}
-table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:4px 8px;border-bottom:1px solid var(--line)}
-.muted{color:var(--muted);font-size:12px}
-button{font:inherit;padding:4px 12px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--fg);
-cursor:pointer}
-button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-input{font:inherit;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);
-width:100%;box-sizing:border-box}
-.state-connected{color:var(--ok)}.state-needs_login,.state-unreachable{color:var(--bad)}
-#dlg{max-width:420px;width:calc(100% - 32px);border:1px solid var(--line);border-radius:10px;background:var(--bg);
-color:var(--fg);padding:16px}
-#dlg::backdrop{background:rgba(0,0,0,.4)}
-#dlg label{display:block;margin:10px 0 4px}
-#dlg .row{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
-#dlg pre{white-space:pre-wrap;font:12px/1.4 ui-monospace,monospace;background:var(--panel);padding:8px;border-radius:6px}
-.err{color:var(--bad)}
-.card{border:1px solid var(--line);border-radius:10px;padding:12px;margin:8px 0;background:var(--panel)}
-.card h3{margin:0 0 6px;font-size:15px}.card pre{white-space:pre-wrap;font:12px/1.4 ui-monospace,monospace;
-max-height:320px;overflow:auto;background:var(--bg);padding:8px;border-radius:6px}
-.card .row{display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap}.card input{max-width:180px}
-</style></head><body>
+<meta name="color-scheme" content="light dark"><title>CREDIT Studio</title></head>
+<body style="margin:0;padding:16px;font:14px/1.4 system-ui,sans-serif">
 <h1>CREDIT Studio</h1>
-<h2>Hosts</h2>
-<p class="muted">Connect logs in to an HPC host from this window. The session lives only in this studio process;
-other credit-mcp processes (for example Claude's) send their requests through it.</p>
-<table><thead><tr><th>Host</th><th>Status</th><th>Detail</th><th></th></tr></thead><tbody id="hosts"></tbody></table>
-<h2>Approvals</h2>
-<p class="muted">Requests from Claude (or any MCP client) to submit, cancel or adopt runs, or to write configs. Nothing
-happens until you approve it here. What you see is built from the plan and the files, not from the request's own
-words.</p>
-<div id="approvals"><p class="muted">Nothing waiting.</p></div>
-<p class="muted">Another browser? <button type="button" id="newlink">Make a one-time login link</button>
-<code id="link"></code></p>
-<h2>Runs</h2>
-<p class="muted">Placeholder: the run list from <code>/api/runs</code>, refreshed by <code>/events</code>.
-MCP clients connect to <code>/mcp</code> with the bearer token in <code>$CREDIT_MCP_HOME/token</code>.</p>
-<p id="msg" class="muted">Loading...</p>
-<table><thead><tr><th>Run</th><th>Kind</th><th>State</th><th>Detail</th><th>Health</th><th>As of</th></tr></thead>
-<tbody id="runs"></tbody></table>
-<dialog id="dlg"><form id="form" autocomplete="off">
-<h3 id="dlg-title">Connect</h3>
-<div id="dlg-body"></div>
-<p id="dlg-err" class="err"></p>
-<div class="row"><button type="button" id="dlg-cancel">Cancel</button>
-<button type="submit" class="primary" id="dlg-ok">Continue</button></div>
-</form></dialog>
+<p>The GUI isn't built. Run <code>npm run build</code> in <code>cmd/credit-gui</code>, then reload this page.</p>
+<p>Another browser? <button type="button" id="newlink">Make a one-time login link</button> <code id="link"></code></p>
 <script>
-const $ = id => document.getElementById(id);
-function el(tag, props, text){ const e = document.createElement(tag); Object.assign(e, props || {});
-  if(text !== undefined) e.textContent = text; return e; }
-async function api(method, path, body){
-  const r = await fetch(path, {method, credentials:'same-origin', headers: body ? {'Content-Type':'application/json'} : {},
-                               body: body ? JSON.stringify(body) : undefined});
-  let data = null; try { data = await r.json(); } catch(e) {}
-  if(!r.ok){ const err = (data && data.error) || {}; throw new Error(err.message || ('HTTP ' + r.status)); }
-  return data;
-}
-async function loadHosts(){
-  let rows;
-  try { rows = await api('GET', '/api/connection'); } catch(e) { return; }
-  const tb = $('hosts'); tb.replaceChildren();
-  for(const h of rows){
-    const tr = tb.insertRow();
-    tr.insertCell().textContent = h.host;
-    const st = tr.insertCell(); st.textContent = h.state; st.className = 'state-' + h.state;
-    let detail = h.detail || '';
-    if(h.state === 'connected' && h.master_age_s != null) detail += ' · up ' + Math.round(h.master_age_s / 60) + ' min';
-    tr.insertCell().textContent = detail;
-    const act = tr.insertCell();
-    if(h.transport === 'inproc'){
-      if(h.state === 'connected'){
-        const b = el('button', {type:'button'}, 'Disconnect');
-        b.onclick = async () => { b.disabled = true; try { await api('POST', '/api/hosts/' + encodeURIComponent(h.host) + '/logout'); }
-          catch(e) { alert(e.message); } loadHosts(); };
-        act.append(b);
-      } else {
-        const b = el('button', {type:'button', className:'primary'}, 'Connect');
-        b.onclick = () => connect(h.host); act.append(b);
-      }
-    }
-  }
-}
-let login = null;  // {host, id, state}
-function closeDialog(){ login = null; $('dlg-body').replaceChildren(); $('dlg-err').textContent = '';
-  if($('dlg').open) $('dlg').close(); loadHosts(); }
-function render(host, res){
-  login = {host, id: res.login_id, state: res.state};
-  const body = $('dlg-body'); body.replaceChildren(); $('dlg-err').textContent = '';
-  $('dlg-title').textContent = 'Connect to ' + host;
-  $('dlg-ok').disabled = false; $('dlg-ok').textContent = 'Continue';
-  if(res.state === 'confirm_host_key'){
-    body.append(el('p', {}, 'First connection to ' + host + '. Check that this host key fingerprint matches the one your '
-      + 'HPC center publishes before you trust it:'));
-    body.append(el('pre', {}, (res.host_key.type || '') + '\\n' + (res.host_key.fingerprint || '')));
-    $('dlg-ok').textContent = 'Trust and continue';
-  } else if(res.state === 'prompt'){
-    if(res.instructions) body.append(el('pre', {}, res.instructions));
-    res.prompts.forEach((p, i) => {
-      const id = 'resp-' + i;
-      body.append(el('label', {htmlFor: id}, p.prompt));
-      const inp = el('input', {id, name: id, type: p.echo ? 'text' : 'password', autocomplete: p.echo ? 'off' : 'one-time-code',
-                                spellcheck: false});
-      body.append(inp); if(i === 0) setTimeout(() => inp.focus(), 0);
-    });
-  } else if(res.state === 'connected'){
-    closeDialog(); return;
-  } else {
-    $('dlg-err').textContent = res.error || 'Login failed.';
-    $('dlg-ok').disabled = true; login = null;
-  }
-  if(!$('dlg').open) $('dlg').showModal();
-}
-async function connect(host){
-  $('dlg-body').replaceChildren(el('p', {className:'muted'}, 'Connecting to ' + host + '...'));
-  $('dlg-err').textContent = ''; $('dlg-title').textContent = 'Connect to ' + host; $('dlg-ok').disabled = true;
-  if(!$('dlg').open) $('dlg').showModal();
-  try { render(host, await api('POST', '/api/hosts/' + encodeURIComponent(host) + '/login')); }
-  catch(e) { $('dlg-err').textContent = e.message; }
-}
-$('form').addEventListener('submit', async ev => {
-  ev.preventDefault();
-  if(!login) return;
-  let body;
-  if(login.state === 'confirm_host_key'){ body = {trust_host_key: true}; }
-  else {
-    const inputs = Array.from($('dlg-body').querySelectorAll('input'));
-    body = {responses: inputs.map(i => i.value)};
-    inputs.forEach(i => { i.value = ''; });  // don't keep credentials in the page
-  }
-  const {host, id} = login;
-  $('dlg-ok').disabled = true;
-  $('dlg-body').replaceChildren(el('p', {className:'muted'}, 'Waiting for ' + host + ' (approve the Duo request if one was sent)...'));
-  try { render(host, await api('POST', '/api/hosts/' + encodeURIComponent(host) + '/login/' + encodeURIComponent(id), body)); }
-  catch(e) { $('dlg-err').textContent = e.message; login = null; }
-  body = null;
-});
-$('dlg-cancel').onclick = closeDialog;
-$('dlg').addEventListener('cancel', () => { login = null; setTimeout(loadHosts, 0); });
-async function load(){
-  const r = await fetch('/api/runs', {credentials:'same-origin'});
-  const msg = $('msg');
-  if(!r.ok){ msg.textContent = r.status === 401 ? 'Not logged in: open the /login link credit-studio printed.' : 'Error ' + r.status; return; }
-  const runs = await r.json(); const tb = $('runs'); tb.replaceChildren();
-  for(const x of runs){ const tr = tb.insertRow();
-    [x.name + ' (' + x.run_id + ')', x.kind, x.state + (x.stale ? ' (stale)' : ''), x.detail || '',
-     (x.health || []).join(', '), x.as_of || ''].forEach(t => { tr.insertCell().textContent = t; }); }
-  msg.textContent = runs.length + ' runs';
-}
-function approvalCard(a){
-  const s = a.summary || {}, card = el('div', {className:'card'});
-  card.append(el('h3', {}, s.title || a.action));
-  card.append(el('p', {className:'muted'}, 'Requested by ' + (a.requested_by || '?') + ' on ' + (a.host || '?') + ' · '
-    + new Date(a.created_at * 1000).toLocaleString() + ' · ' + a.approval_id));
-  const plan = s.plan, b = s.budgets || {}, gpu = s.gpu_hours;
-  if(plan){
-    const t = plan.target || {};
-    card.append(el('p', {}, ['account', 'queue', 'nodes', 'gpus', 'walltime'].filter(k => t[k] != null)
-      .map(k => k + ' ' + t[k]).join(' · ') + ' · config ' + plan.config));
-    if(b.max_gpu_hours_per_plan != null || b.max_gpu_hours_per_day != null)
-      card.append(el('p', {className:'muted'}, 'Budget: ' + (b.max_gpu_hours_per_plan ?? '∞') + ' GPU-h per plan, '
-        + (b.max_gpu_hours_per_day ?? '∞') + ' per day'));
-    for(const j of plan.jobs || []){
-      const d = el('details'); d.append(el('summary', {}, 'Job ' + j.index + ' script'), el('pre', {}, j.script));
-      card.append(d);
-    }
-  }
-  if(s.diff) card.append(el('pre', {}, s.diff));
-  if(s.jobs) card.append(el('p', {}, 'Jobs: ' + (s.jobs.join(', ') || 'none live')));
-  if(a.error) card.append(el('p', {className:'err'}, a.error.message || a.error.code));
-  const row = el('div', {className:'row'});
-  const refused = a.error && a.error.code === 'over_budget' && ((a.error.data || {}).kind === 'per_plan'
-                  || /per-plan limit/.test(a.error.message || ''));
-  const over = plan && gpu != null && (refused || (b.max_gpu_hours_per_plan != null && gpu > b.max_gpu_hours_per_plan));
-  let typed = null;
-  if(over){
-    row.append(el('label', {}, 'Over the per-plan budget: type ' + gpu + ' to confirm'));
-    typed = el('input', {inputMode:'decimal', autocomplete:'off'}); row.append(typed);
-  }
-  const ok = el('button', {type:'button', className:'primary'}, a.action === 'start_run' ? 'Approve and submit' : 'Approve');
-  const no = el('button', {type:'button'}, 'Reject');
-  const busy = a.state === 'running'; ok.disabled = no.disabled = busy;
-  if(busy) row.append(el('span', {className:'muted'}, 'Running...'));
-  ok.onclick = async () => {
-    const body = {};
-    if(over){ if(parseFloat(typed.value) !== gpu){ alert('Type ' + gpu + ' to approve this plan.'); return; }
-              body.confirm_gpu_hours = gpu; }
-    ok.disabled = no.disabled = true;
-    try { const r = await api('POST', '/api/approvals/' + encodeURIComponent(a.approval_id) + '/approve', body);
-          if(r.state === 'failed') alert('Approved, but it failed: ' + ((r.error || {}).message || '')); }
-    catch(e) { alert(e.message); }
-    loadApprovals(); load();
-  };
-  no.onclick = async () => { ok.disabled = no.disabled = true;
-    try { await api('POST', '/api/approvals/' + encodeURIComponent(a.approval_id) + '/reject'); } catch(e) { alert(e.message); }
-    loadApprovals(); };
-  row.append(ok, no); card.append(row);
-  return card;
-}
-async function loadApprovals(){
-  let rows; try { rows = await api('GET', '/api/approvals?states=pending,running'); } catch(e) { return; }
-  const box = $('approvals'); box.replaceChildren();
-  if(!rows.length){ box.append(el('p', {className:'muted'}, 'Nothing waiting.')); return; }
-  for(const a of rows) box.append(approvalCard(a));
-  document.title = '(' + rows.length + ') CREDIT Studio';
-}
-$('newlink').onclick = async () => {
-  try { $('link').textContent = (await api('POST', '/api/login-link')).url + '  (works once, for 10 minutes)'; }
-  catch(e) { $('link').textContent = e.message; }
+document.getElementById('newlink').onclick = async () => {
+  const out = document.getElementById('link');
+  try {
+    const r = await fetch('/api/login-link', {method: 'POST', credentials: 'same-origin'}), d = await r.json();
+    out.textContent = r.ok ? d.url + '  (works once, for 10 minutes)' : (d.error || {}).message || 'HTTP ' + r.status;
+  } catch(e) { out.textContent = e.message; }
 };
-loadHosts(); load(); loadApprovals();
-let timer = null;
-const es = new EventSource('/events?types=run.added,run.updated,connection.changed,approval.requested,approval.decided,approval.finished');
-es.onmessage = ev => { clearTimeout(timer); timer = setTimeout(() => { load(); loadHosts(); loadApprovals(); }, 300); };
 </script></body></html>
 """

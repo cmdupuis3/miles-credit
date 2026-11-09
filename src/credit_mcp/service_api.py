@@ -128,10 +128,6 @@ class ServiceAPI(Protocol):
     ) -> EditResult:
         """Apply ops with comment-preserving YAML round-tripping; write via the remote `write` verb."""
 
-    async def write_config(
-        self, path: str, text: str, if_sha256: str | None = None, check: bool = True, host: str | None = None
-    ) -> EditResult: ...
-
     async def create_config(
         self, path: str, state: dict[str, Any], write: bool = True, host: str | None = None
     ) -> EditResult:

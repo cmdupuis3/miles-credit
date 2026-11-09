@@ -78,25 +78,6 @@ class RemoteClient:
     async def hello(self) -> dict[str, Any]:
         return await self.call("hello", {})
 
-    async def sync(
-        self,
-        ledger_offset: int,
-        runs: dict[str, Any],
-        skip_progress_on_backfill: bool = True,
-        log_tail_bytes: int = 65536,
-        scheduler: bool = True,
-    ) -> dict[str, Any]:
-        return await self.call(
-            "sync",
-            {
-                "ledger_offset": ledger_offset,
-                "runs": runs,
-                "skip_progress_on_backfill": skip_progress_on_backfill,
-                "log_tail_bytes": log_tail_bytes,
-                "scheduler": scheduler,
-            },
-        )
-
     async def read(self, path: str, offset: int = 0, length: int = 1048576, encoding: str = "auto") -> dict[str, Any]:
         return await self.call("read", {"path": path, "offset": offset, "length": length, "encoding": encoding})
 
@@ -131,9 +112,6 @@ class RemoteClient:
             "plan", {"kind": kind, "config": config, "scheduler": scheduler, "cluster": cluster, "options": options}
         )
         return res.get("plan", res)
-
-    async def submit(self, plan: dict[str, Any], created_by: str = "mcp") -> dict[str, Any]:
-        return await self.call("submit", {"plan": plan, "created_by": created_by})
 
     async def adopt(self, **request: Any) -> dict[str, Any]:
         return await self.call("adopt", request)

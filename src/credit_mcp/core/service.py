@@ -31,7 +31,6 @@ import hashlib
 import re
 import secrets
 import time
-import typing
 from collections.abc import AsyncIterator
 from datetime import datetime, timezone
 from pathlib import Path
@@ -491,7 +490,7 @@ class Service:
     def hosts(self) -> list[HostInfo]:
         d = self.default_host_or_none()
         return [
-            HostInfo(name=n, transport=_host_info_transport(p.transport), ssh=p.ssh,  # type: ignore[arg-type]
+            HostInfo(name=n, transport=p.transport, ssh=p.ssh,  # type: ignore[arg-type]
                      python=p.python, default=n == d)
             for n, p in self.settings.hosts.items()
             if n in self.transports
@@ -687,19 +686,6 @@ class Service:
             return CheckResult(config=path, errors=0, warnings=0, ran="remote",
                                findings=[Finding(severity="info", where="check",
                                                  message=f"check did not run: {e.code}: {e.message}")])  # fmt: skip
-
-    async def write_config(
-        self, path: str, text: str, if_sha256: str | None = None, check: bool = True, host: str | None = None
-    ) -> EditResult:
-        h = self._host(host)
-        cur = await self._read_text(h, path)
-        old, cur_sha = (cur if cur else ("", None))
-        if if_sha256 is not None and if_sha256 != cur_sha:
-            raise ServiceError("conflict", f"{path}: sha256 is {cur_sha}, expected {if_sha256}")
-        res = await self._remote(h).write(path, text, if_sha256=cur_sha)
-        chk = await self._try_check(h, path) if check else None
-        return EditResult(host=h, path=path, diff=unified_diff(old, text, path), written=True,
-                          sha256=res.get("sha256"), check=chk)  # fmt: skip
 
     async def create_config(
         self, path: str, state: dict[str, Any], write: bool = True, host: str | None = None
@@ -1241,7 +1227,7 @@ class Service:
         """Call the running CREDIT Studio with the bearer token (this process isn't the studio)."""
         info = read_studio_info(self.settings.home)
         try:
-            token = (Path(self.settings.home) / "token").read_text().strip()
+            token = self.settings.token_path.read_text().strip()
         except OSError:
             token = ""
         if info is None or not token:
@@ -1735,14 +1721,6 @@ def _jsonable(obj: Any) -> Any:
     if isinstance(obj, (list, tuple)):
         return [_jsonable(v) for v in obj]
     return obj
-
-
-def _host_info_transport(kind: str) -> str:
-    """HostInfo.transport is a Literal owned by models.py; report ``inproc`` once it allows it, else ``ssh``."""
-    allowed = typing.get_args(HostInfo.model_fields["transport"].annotation)
-    if kind in allowed:
-        return kind
-    return "ssh" if kind == "inproc" else "local"
 
 
 def _matches(until: str, evs: list[dict[str, Any]], start_state: str) -> bool:

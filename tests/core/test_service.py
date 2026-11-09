@@ -104,8 +104,6 @@ async def test_edit_write_create_copy(svc, hpc):
     assert e.value.code == "conflict"
     dry = await svc.edit_config(str(p), [EditOp(op="delete", path="trainer.num_epoch")], write=False)
     assert not dry.written and "num_epoch" in p.read_text()
-    w = await svc.write_config(str(hpc.home / "new.yml"), "a: 1\n", check=False)
-    assert w.written and w.diff.startswith("--- a")
     c = await svc.create_config(str(hpc.home / "made.yml"), {"trainer": {"epochs": 3}})
     assert c.written and (hpc.home / "made.yml").exists()
     with pytest.raises(ServiceError) as e:

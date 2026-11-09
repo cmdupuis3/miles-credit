@@ -606,23 +606,6 @@ class Cache:
         evs = self.events_of(run_id, [typ], limit=1, newest_first=True, job_key=job_key)
         return evs[0] if evs else None
 
-    def has_proc_events(self, run_id: str, job_key: str | None = None) -> bool:
-        sql = "SELECT 1 FROM events WHERE run_id=? AND file LIKE '%.proc.jsonl'"
-        args: list[Any] = [run_id]
-        if job_key is not None:
-            sql += " AND job_key=?"
-            args.append(job_key)
-        return self._q1(sql + " LIMIT 1", args) is not None
-
-    def last_proc_event(self, run_id: str, job_key: str | None = None) -> dict[str, Any] | None:
-        sql = "SELECT * FROM events WHERE run_id=? AND file LIKE '%.proc.jsonl'"
-        args: list[Any] = [run_id]
-        if job_key is not None:
-            sql += " AND job_key=?"
-            args.append(job_key)
-        r = self._q1(sql + " ORDER BY ts DESC, seq DESC LIMIT 1", args)
-        return None if r is None else self._event_row(r)
-
     def proc_summary(self, run_id: str) -> dict[str, dict[str, Any]]:
         """Per job_key: last proc event ts, last ``alive`` ts, first ``process.started`` ts, event count."""
         rows = self._q(

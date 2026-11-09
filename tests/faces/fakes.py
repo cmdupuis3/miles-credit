@@ -311,15 +311,6 @@ class FakeService:
         chk = await self.check_config(path=path) if check else None
         return EditResult(host="casper", path=path, diff=diff, written=write, sha256=_sha(new), check=chk)
 
-    async def write_config(self, path: str, text: str, if_sha256: str | None = None, check: bool = True,
-                           host: str | None = None) -> EditResult:
-        self._need_hpc("write_config", path=path, text=text, if_sha256=if_sha256, check=check, host=host)
-        if if_sha256 is None and path in self.files:
-            raise ServiceError("conflict", f"{path} already exists.", fix="Pass if_sha256 or pick another path.")
-        self.files[path] = text
-        return EditResult(host="casper", path=path, diff=f"+++ {path}", written=True, sha256=_sha(text),
-                          check=await self.check_config(path=path) if check else None)
-
     async def create_config(self, path: str, state: dict[str, Any], write: bool = True,
                             host: str | None = None) -> EditResult:
         self._need_hpc("create_config", path=path, state=state, write=write, host=host)
@@ -345,7 +336,11 @@ class FakeService:
         src = f"{REPO}/config/gen_2/examples/{name}"
         if src not in self.files:
             raise ServiceError("not_found", f"No example {name!r}.", fix="Call list_examples.")
-        return await self.write_config(dest, self.files[src], check=check)
+        if dest in self.files:
+            raise ServiceError("conflict", f"{dest} already exists.", fix="Pass if_sha256 or pick another path.")
+        self.files[dest] = text = self.files[src]
+        return EditResult(host="casper", path=dest, diff=f"+++ {dest}", written=True, sha256=_sha(text),
+                          check=await self.check_config(path=dest) if check else None)
 
     async def convert_config(self, path: str, output: str | None = None, answers: dict[str, Any] | None = None,
                              host: str | None = None) -> EditResult:

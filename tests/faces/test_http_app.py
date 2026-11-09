@@ -75,7 +75,7 @@ def test_login_sets_cookie_and_redirects(app, client: TestClient) -> None:
     assert client.get("/api/runs").status_code == 200  # the session cookie from /login
     assert TOKEN not in r.headers["set-cookie"]
     page = client.get("/")
-    assert page.status_code == 200 and "/api/runs" in page.text and TOKEN not in page.text
+    assert page.status_code == 200 and "npm run build" in page.text and TOKEN not in page.text
 
 
 def test_login_link_needs_auth_and_mints_one_time_codes(app, client: TestClient) -> None:
@@ -378,8 +378,6 @@ def test_approvals_need_the_browser_session(client: TestClient, fake: FakeServic
     r = client.post("/api/approvals/appr-1/approve", json={})
     assert r.status_code == 200 and r.json()["state"] == "done"
     assert any(m == "cancel_run" for m, _ in fake.calls)
-    page = client.get("/").text
-    assert "/api/approvals" in page and "Approve" in page and "confirm_gpu_hours" in page
 
 
 # ---- the GUI (credit-gui DESIGN §6, §9 gap 9) ------------------------------------------
@@ -421,7 +419,8 @@ def test_gui_needs_auth_and_says_how_to_log_in(fake: FakeService, gui) -> None:
 def test_without_a_build_the_placeholder_is_served(fake: FakeService, tmp_path) -> None:
     with TestClient(create_app(fake, TOKEN, port=PORT, gui_dir=tmp_path / "none"), base_url=BASE) as c:
         page = c.get("/", headers=AUTH)
-        assert page.status_code == 200 and "/api/runs" in page.text
+        assert page.status_code == 200 and "npm run build" in page.text and "cmd/credit-gui" in page.text
+        assert "/api/login-link" in page.text and TOKEN not in page.text
         assert c.get("/assets/index.js", headers=AUTH).status_code == 404
 
 

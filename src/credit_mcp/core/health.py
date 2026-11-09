@@ -18,6 +18,7 @@ from typing import Any
 from ..models import Checkpoint, EpochTail, JobView, Progress, RunSnapshot
 from .cache import Cache
 from .timeutil import fmt_hms, parse_hms, parse_ts
+from .timeutil import num as _num
 from .tqdm_parse import TqdmFrame, latest_frame
 
 ALIVE_EVERY_S = 60.0
@@ -114,19 +115,6 @@ def settle_job_views(snap: RunSnapshot) -> RunSnapshot:
         if job.ended_at is not None and job.state in LIVE_JOB_STATES:
             job.state = "finished"
     return snap
-
-
-def _num(v: Any) -> float | None:
-    if isinstance(v, bool):
-        return None
-    if isinstance(v, (int, float)):
-        return float(v)
-    if isinstance(v, str):
-        try:
-            return float(v)
-        except ValueError:
-            return None
-    return None
 
 
 def _finite(v: Any) -> bool:
