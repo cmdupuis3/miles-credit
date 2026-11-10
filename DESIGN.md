@@ -351,8 +351,8 @@ The emit interval dominates, and it's a setting, not an SSH limit.
 - **One process per host.**
   - `ssh -T <host> <env>/bin/python -m credit.remote follow` runs over the ControlMaster.
   - It calls the env's Python by absolute path, so no `module`/`conda activate` is needed. sshd-launched bash still
-    reads `.bashrc`, so responses travel behind a sentinel prefix that the client picks out of the noise (CONTRACTS
-    A1.11).
+    reads `.bashrc`, so responses travel behind a sentinel prefix that the client picks out of the noise (miles-credit
+    `docs/source/remote-protocol.md`, "Invoking credit.remote").
   - It multiplexes every running run. Control messages on stdin add or remove runs and change the cadence;
     frames come back on stdout.
 - **Frames are coalesced per tick.**
@@ -646,7 +646,7 @@ host-side sandbox settings that most users won't write.
   directly into the dialog. Nothing is written to disk, there's no socket, and the connection lives exactly as long
   as the studio process.
 - **The stdio `credit-mcp` used by Claude holds no session of its own.** It sends its remote calls to the running
-  studio over the authenticated localhost API (A1.12 already makes the studio the owner).
+  studio over the authenticated localhost API (CONTRACTS.md, "Processes and ownership", makes the studio the owner).
 - **If no studio is running,** the tools return `needs_login` asking the user to open CREDIT Studio and connect.
   Alternatively, they offer a one-time localhost login page through URL-mode elicitation, which the SDK supports, so
   credentials never pass through the model.
@@ -672,7 +672,7 @@ processes, MCP servers included.
 **Fail closed:** if the sandbox can't start, the process refuses to run unless `--no-sandbox` is passed, which
 prints a warning. A bug or malicious dependency in our code then can't reach anything we don't need.
 
-**As built (S3, CONTRACTS A8).** An independent review of the first version found ways to weaken or bypass it.
+**As built (S3, CONTRACTS.md "Self-sandboxing").** An independent review of the first version found ways to weaken or bypass it.
 These were fixed:
 - **The sandbox can't write its own policy.** `config.yaml` (and `remote.yaml` for `local` hosts) is write-denied,
   `studio.json` no longer widens it, and write roots containing `$HOME` are refused.
@@ -712,7 +712,8 @@ What it is:
 
 ### 10.4 The HPC side: narrow verbs, secure by default
 
-**Already built** (A1, A5, A6, and the hardening commit `f0e0902d`):
+**Already built** (miles-credit `docs/source/remote-protocol.md`, "Path scope", "plan" and "submit", and the
+hardening commit `f0e0902d`):
 - fixed verbs with no shell
 - realpath scope checks and hidden-file denial
 - YAML-only writes outside run dirs
@@ -730,11 +731,11 @@ What it is:
   - anything over the per-plan limit needs a typed confirmation
 - **Confirmations enforced by the server, not by client settings:**
   - Which tools: `start_run`, `cancel_run`, `resume_run`, `adopt_run`, and every config write.
-  - With elicitation: they require an in-host confirmation that the server checks (already done for `start_run`, A3.2).
+  - With elicitation: they require an in-host confirmation that the server checks (already done for `start_run`).
   - Without elicitation: the action goes to a **pending approvals** list in the studio instead of running, and the
     tool result says where to approve it. Nothing depends on the user having written `ask` rules.
 
-**As built (S4, CONTRACTS A9).** One change from the plan above: for an `inproc` host the approval happens in
+**As built (S4, CONTRACTS.md "Approvals").** One change from the plan above: for an `inproc` host the approval happens in
 the studio's browser tab even when the client can show an in-chat form.
 - **Why the change:** the studio token sits on disk, and Claude's shell can read it. Anything holding it could call
   the studio directly and claim a confirmation it never got.
@@ -749,7 +750,7 @@ the studio's browser tab even when the client can show an in-chat form.
   GPU-hours of the plan, or the edit's diff), never the model's description.
 - **Budgets are enforced on HPC** by `submit`, so no laptop client can get around them. A plan over the per-plan
   limit needs the person to type its GPU-hours in the studio, and the daily limit can't be overridden.
-- **No more relying on the host's own approval.** Before S4 (A3.2), a client without in-chat forms relied on its
+- **No more relying on the host's own approval.** Before S4, a client without in-chat forms relied on its
   own tool-approval setting for `start_run`. Now it goes to the studio's approvals instead, and only a form the user
   actually filled in counts as an in-chat yes.
 
@@ -795,8 +796,8 @@ the studio's browser tab even when the client can show an in-chat form.
 |---|---|---|
 | S1 ✅ | Narrow default scope plus first-run setup (`credit remote-setup`); untrusted-field labels in tool results | broad `$HOME` exposure; injection steering |
 | S2 ✅ (verified on Casper, 2026-11-04) | In-process SSH session in the studio; the stdio MCP delegates to it, or logs in via URL-mode elicitation; OpenSSH mode only by opt-in | the reusable ControlMaster socket |
-| S3 ✅ (macOS Seatbelt, studio verified on Casper 2026-11-04; Linux bubblewrap, files only) | Self-sandboxing launcher that fails closed (CONTRACTS A8) | the blast radius of our own bugs or dependencies |
-| S4 ✅ (CONTRACTS A9; approval → submit verified on Casper 2026-11-04) | Server-enforced confirmations, GPU-hour budgets in `remote.yaml`, a pending-approvals panel | prompt-injected spending and edits |
+| S3 ✅ (macOS Seatbelt, studio verified on Casper 2026-11-04; Linux bubblewrap, files only) | Self-sandboxing launcher that fails closed (CONTRACTS.md "Self-sandboxing") | the blast radius of our own bugs or dependencies |
+| S4 ✅ (CONTRACTS.md "Approvals"; approval → submit verified on Casper 2026-11-04) | Server-enforced confirmations, GPU-hour budgets in `remote.yaml`, a pending-approvals panel | prompt-injected spending and edits |
 | S5 | Signed packages, pinned dependencies, protocol handshake checks | supply chain |
 
 **Scheduler etiquette (unchanged):** one batched query per server per sync, adaptive intervals, and no activity while

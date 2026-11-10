@@ -21,8 +21,9 @@ It replaces `credit ask`. Instead of CREDIT embedding an LLM, the LLM host embed
 - **Spending allocation always takes two steps.** `plan_run` shows the exact batch scripts, and `start_run` only
   accepts a plan. When the client supports it, the user confirms the GPU-hours first.
 
-Design: [DESIGN.md](DESIGN.md). Interfaces: [CONTRACTS.md](CONTRACTS.md). The HPC side lives in miles-credit
-(`credit.remote`, `credit.runs`, `credit.events`, `credit status`).
+Design: [DESIGN.md](DESIGN.md). Laptop-side interfaces: [CONTRACTS.md](CONTRACTS.md). The HPC side lives in
+miles-credit (`credit.remote`, `credit.runs`, `credit.events`, `credit status`), and its protocol is specified in
+[`docs/source/remote-protocol.md`](../miles-credit/docs/source/remote-protocol.md) there.
 
 ## Install
 
@@ -170,7 +171,7 @@ under an OS sandbox (Seatbelt on macOS, bubblewrap on Linux) built from your `co
 - They can connect only to the studio's local port and, for the studio, the clusters' SSH port.
 
 A bug or a malicious dependency in credit-mcp then can't read your other files or keys, or send them anywhere.
-`--openssh` and `--local` hosts widen it (see CONTRACTS A8). The sandbox can't edit `config.yaml`, so nothing
+`--openssh` and `--local` hosts widen it (see CONTRACTS.md, "Self-sandboxing"). The sandbox can't edit `config.yaml`, so nothing
 running inside it can widen its next start. If you run the studio on a port other than 8765, add
 `studio_port: <port>` under `options:` in `config.yaml` so `credit-mcp serve` is allowed to reach it.
 
@@ -197,7 +198,7 @@ A plan over the per-plan limit needs you to type its GPU-hours in the studio. Th
 
 **With the default in-process session** there is no shared socket to protect: other processes reach the cluster only
 through the studio's narrow `credit.remote` verbs, authenticated with the token in `$CREDIT_MCP_HOME/token`
-(CONTRACTS A7.4).
+(CONTRACTS.md, "Residual risks").
 
 **With `--openssh`, make credit-mcp the model's only route to HPC.** While the SSH login is open, any process running
 as you can use it, including Claude Code's own Bash tool. In the project's `.claude/settings.local.json`:

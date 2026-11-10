@@ -33,7 +33,7 @@ job, to normal use. Record the findings at the bottom.
 - **An existing run:** `adopt` one of your runs (its `save_loc` and job ids), then look at `get_run`, `get_run_logs`
   and `get_run_metrics`. Old runs exercise the tqdm fallback.
 - **Capture** `/opt/pbs/bin/qstat -x -f -F json <a few real job ids>`, plus the same in text form. These replace the
-  unverified test samples (A1.10).
+  unverified test samples (miles-credit `docs/source/remote-protocol.md`, "Scheduler queries").
 
 ## 2. One tiny job (a few GPU-minutes)
 
@@ -95,7 +95,7 @@ Stage 1 ran on 2026-10-30 (laptop mode → `crlogin2`, env `/glade/work/cdupuis/
 | Live events | `process.started`, then `train.progress` per batch with loss (window and epoch), lr warmup and grad_norm. Then `train.vars`, `train.epoch`, and `checkpoint.saved` for latest, ema, best, best_ema and backup, followed by `train.stopped: completed` and `job.exited 0`. |
 | Write → visible on the laptop | **0.3–3 s** at best; worst case ≈ the 20 s polling interval of the trial script, so GLADE and SSH add very little |
 | Final state | `completed · 2 epochs`. Both CSV rows and 12 progress points arrived; diagnose is clean. Walltime 4:58 of 30:00 (about 0.08 GPU-h). |
-| Small bug | right after exit, the job view still showed the stale PBS state `running` (with exit 0). The run state was right (A4.1). The job view should apply the same marker override. |
+| Small bug | right after exit, the job view still showed the stale PBS state `running` (with exit 0). The run state was right (terminal markers override a stale scheduler; `remote-protocol.md`, "Run state"). The job view should apply the same marker override. |
 
 **Stage 2 cancel and walltime tests (2026-10-31 00:44 UTC, 1 V100 each):**
 
