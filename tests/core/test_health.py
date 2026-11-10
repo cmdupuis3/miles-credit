@@ -4,6 +4,8 @@ import math
 
 import pytest
 
+from credit_mcp.core.health import cancel_cli
+
 pytestmark = pytest.mark.anyio
 
 
@@ -24,6 +26,9 @@ async def test_running_detail(svc, hpc):
     assert s.latest_epoch["epoch"] == 0 and s.best == {"epoch": 0, "metric": "valid_loss", "value": 1.1}
     assert s.last_checkpoint.epoch == 0
     assert s.jobs[1].state == "held"
+    j = s.jobs[0]
+    assert (j.walltime_used_s, j.walltime_limit_s) == (240, 3600)
+    assert j.end_cause is None and not j.walltime_exceeded and s.jobs[1].end_cause is None
 
 
 async def test_queued_held_on_dependency(svc, hpc):
@@ -50,6 +55,9 @@ async def test_failed_exit_code_with_removed_chain(svc, hpc):
     assert s.detail == ("Failed · job 2 of 4: RuntimeError: CUDA out of memory. Tried to allocate 2 GiB · "
                         "last checkpoint after 1 epoch · jobs 3–4 removed (afterok)")
     assert s.error["exc_type"] == "RuntimeError" and s.stop_reason == "error"
+    assert [j.end_cause for j in s.jobs] == [None, "exit code 1", "afterok dependency failed",
+                                             "afterok dependency failed"]
+    assert not any(j.walltime_exceeded for j in s.jobs)
 
 
 async def test_walltime_kill_is_stopped(svc, hpc):
@@ -61,6 +69,19 @@ async def test_walltime_kill_is_stopped(svc, hpc):
     assert s.state == "stopped" and s.stop_reason == "walltime"
     assert "walltime exceeded (TERM)" in s.detail and "job 2 removed (afterok)" in s.detail
     assert "last checkpoint after 1 epoch" in s.detail
+    j1, j2 = s.jobs
+    assert j1.walltime_exceeded and j1.end_cause == "walltime exceeded (TERM)"
+    assert j1.walltime_used_s == j1.walltime_limit_s == 3600
+    assert not j2.walltime_exceeded and j2.end_cause == "afterok dependency failed"
+
+
+async def test_walltime_from_the_scheduler_alone(svc, hpc):
+    # No exit marker: PBS's exit status -29 is the only sign (the job was killed before its script could write).
+    rid = hpc.create_run(jobs=1)
+    hpc.start_job(rid, 1)
+    hpc.set_job(rid, 1, state="finished", raw_state="F", exit_status=-29, walltime_used="01:00:02")
+    j = (await snap_of(svc, rid)).jobs[0]
+    assert j.walltime_exceeded and j.end_cause == "walltime exceeded" and j.walltime_used_s == 3602
 
 
 async def test_exit_marker_beats_stale_scheduler_state(svc, hpc):
@@ -110,6 +131,8 @@ async def test_chain_end_is_stopped_and_completion(svc, hpc):
     hpc.finish_job(rid, 1, 0)
     s = await snap_of(svc, rid)
     assert s.state == "stopped" and s.detail == "Stopped after epoch 2 of 4 · chain ended; resume to continue"
+    assert (s.epochs_left, s.chain_left) == (2, 1)
+    assert s.jobs[0].end_cause is None and not s.jobs[0].walltime_exceeded
 
     rid2 = hpc.create_run(jobs=1, epochs_total=4, epochs_per_job=4)
     hpc.start_job(rid2, 1)
@@ -258,3 +281,41 @@ async def test_epoch_tail_falls_back_to_another_validation_loss_and_skips_other_
     roll = hpc.create_run(kind="rollout", jobs=1)
     hpc.start_job(roll, 1)
     assert (await snap_of(svc, roll)).epoch_tail is None
+
+
+async def test_cli_actions(svc, hpc):
+    # pbs, running with a held successor: cancel takes both, cancel_pending only the held one.
+    rid = hpc.create_run(jobs=2, epochs_total=10, epochs_per_job=2, save_loc=str(hpc.home / "my exp"))
+    hpc.start_job(rid, 1)
+    hpc.train_epoch(rid, 1, epoch=0, batches=2)
+    s = await snap_of(svc, rid)
+    j1, j2 = (j.job_id for j in s.jobs)
+    assert (s.epochs_left, s.chain_left) == (9, 5)
+    a = s.cli_actions
+    assert a.cancel == f"qdel {j1} {j2}" and a.cancel_pending == f"qdel {j2}"
+    assert a.resume == f"credit submit --cluster derecho -c '{s.run_dir}/config.yml' --reload --chain 5"
+    assert a.rollout == f"credit submit --cluster derecho -c '{hpc.home}/my exp/config.yml' --mode rollout"
+
+    sl = hpc.create_run(jobs=2, scheduler="slurm")
+    s = await snap_of(svc, sl)
+    assert s.cli_actions.cancel == "scancel " + " ".join(j.job_id for j in s.jobs)
+
+    loc = hpc.create_run(jobs=1, scheduler="local")
+    s = await snap_of(svc, loc)
+    pid = s.jobs[0].job_id.removeprefix("local-")
+    assert s.cli_actions.cancel == f"kill -TERM -{pid}"
+    res = await svc.cancel_run(loc)
+    assert res.cli == f"kill -TERM -{pid}"
+    s = await svc.get_run(loc, max_age_s=None)
+    assert s.cli_actions.cancel is None and s.cli_actions.cancel_pending is None
+
+    roll = hpc.create_run(kind="rollout", jobs=1)
+    a = (await snap_of(svc, roll)).cli_actions
+    assert a.resume is None and a.rollout is None and a.cancel
+
+
+def test_cancel_cli_quotes_job_ids():
+    assert cancel_cli("pbs", []) is None
+    assert cancel_cli("pbs", ["1.desched1", "a b"]) == "qdel 1.desched1 'a b'"
+    assert cancel_cli("slurm", ["7", "it's"]) == "scancel 7 'it'\"'\"'s'"
+    assert cancel_cli("local", ["local-42"]) == "kill -TERM -42"

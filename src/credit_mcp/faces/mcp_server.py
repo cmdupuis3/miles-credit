@@ -304,17 +304,6 @@ def run_next(r: RunSnapshot) -> list[str]:
     return [_call("get_run", run_id=rid)]
 
 
-def _cancel_cli(scheduler: str, job_ids: list[str]) -> str | None:
-    if not job_ids:
-        return None
-    ids = " ".join(q(j) for j in job_ids)
-    if scheduler == "slurm":
-        return f"scancel {ids}"
-    if scheduler == "local":
-        return "kill -TERM " + " ".join(q("-" + j.removeprefix("local-")) for j in job_ids)
-    return f"qdel {ids}"
-
-
 def _excerpt(text: str, limit: int, tail: bool) -> str:
     if len(text) <= limit:
         return text
@@ -1315,15 +1304,9 @@ def build_server(service: "Service", *, bus: SubscriptionBus | None = None) -> M
         return await cancelled(await service.cancel_run(run_id, scope=scope))
 
     async def cancelled(res: CancelResult) -> CallToolResult:
-        try:
-            scheduler = (await service.get_run(res.run_id, max_age_s=3600)).target.get("scheduler", "pbs")
-        except ServiceError:
-            scheduler = "pbs"
         text = f"Cancelled {len(res.cancelled)} job(s) of {res.run_id}: {', '.join(res.cancelled) or 'none'}." + (
             f" Errors: {res.errors}." if res.errors else "")
-        cli = _cancel_cli(scheduler, res.cancelled)
-        return _result(_wrap(out.CancelOut, res, cli=cli, next=[_call("get_run", run_id=res.run_id, max_age_s=0)]),
-                       text)  # fmt: skip
+        return _result(_wrap(out.CancelOut, res, next=[_call("get_run", run_id=res.run_id, max_age_s=0)]), text)
 
     finishers["cancel_run"] = lambda d, args: cancelled(CancelResult.model_validate(d))
 

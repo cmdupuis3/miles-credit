@@ -77,7 +77,7 @@ from .cache import Cache
 from .configedit import apply_ops, unified_diff
 from .diagnose import diagnose
 from .follow import FollowChannel
-from .health import FINAL_STATES, settle_job_views
+from .health import FINAL_STATES, cancel_cli, settle_job_views
 from .planner import Planner
 from .delegate import StudioDelegateTransport, read_studio_info
 from .delegate import _default_client as _default_studio_client
@@ -858,8 +858,11 @@ class Service:
         res = await self._remote(h).cancel(run_id, scope)
         with contextlib.suppress(ServiceError):
             await self.engine_().sync(h, run_ids=[run_id])
-        return CancelResult(run_id=run_id, cancelled=[str(x) for x in res.get("cancelled") or []],
-                            errors={str(k): str(v) for k, v in (res.get("errors") or {}).items()})  # fmt: skip
+        cancelled = [str(x) for x in res.get("cancelled") or []]
+        target = ((self.cache_().run_row(run_id) or {}).get("run_json") or {}).get("target") or {}
+        return CancelResult(run_id=run_id, cancelled=cancelled,
+                            errors={str(k): str(v) for k, v in (res.get("errors") or {}).items()},
+                            cli=cancel_cli(str(target.get("scheduler") or "pbs"), cancelled))  # fmt: skip
 
     async def adopt_run(
         self,

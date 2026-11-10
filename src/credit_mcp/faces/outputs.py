@@ -164,7 +164,6 @@ class DiagnosisOut(Diagnosis):
 
 
 class CancelOut(CancelResult):
-    cli: str | None = _CLI
     next: list[str] = _NEXT
 
 

@@ -146,7 +146,16 @@ class JobView(_Model):
     ended_at: datetime | None = None
     walltime_used: str | None = None
     walltime_limit: str | None = None
+    walltime_used_s: float | None = Field(None, description="`walltime_used` in seconds.")
+    walltime_limit_s: float | None = Field(None, description="`walltime_limit` in seconds.")
     comment: str | None = None
+    end_cause: str | None = Field(
+        None,
+        description='Why the job ended badly or never ran, e.g. "exit code 1", "walltime exceeded (TERM)", '
+        '"killed by signal KILL", "afterok dependency failed", "ended without an exit marker (node failure or kill '
+        '-9?)". Null while it is queued, held or running, and when it exited 0 or was cancelled.',
+    )
+    walltime_exceeded: bool = Field(False, description="The job ended because it ran out of walltime.")
 
 
 class Progress(_Model):
@@ -178,6 +187,15 @@ class EpochTail(_Model):
     values: list[float | None] = Field(description="Oldest first; null where the row has no number.")
 
 
+class CliActions(_Model):
+    """Terminal equivalents of the run's actions, shell-quoted; null when the action doesn't apply."""
+
+    resume: str | None = Field(None, description="Resume a train run from its last checkpoint, `chain_left` jobs.")
+    cancel: str | None = Field(None, description="Cancel every live (queued, held, running) job: qdel/scancel/kill.")
+    cancel_pending: str | None = Field(None, description="Cancel only the live jobs that are not running yet.")
+    rollout: str | None = Field(None, description="Submit a rollout with a train run's config.")
+
+
 class RunSnapshot(_Model):
     run_id: str
     host: str
@@ -195,6 +213,8 @@ class RunSnapshot(_Model):
     target: dict[str, Any] = Field(default_factory=dict)
     epochs_total: int | None = None
     epochs_per_job: int | None = None
+    epochs_left: int | None = Field(None, description="epochs_total minus the epochs done (per latest_epoch).")
+    chain_left: int | None = Field(None, description="Jobs a resume needs for epochs_left (at least 1).")
     jobs: list[JobView] = Field(default_factory=list)
     progress: Progress | None = None
     latest_epoch: dict[str, Any] | None = Field(None, description="Most recent training_log.csv row.")
@@ -211,6 +231,7 @@ class RunSnapshot(_Model):
     as_of: datetime | None = Field(None, description="Time of the last successful sync of this run.")
     stale: bool = False
     cli: str | None = Field(None, description="Equivalent credit CLI command.")
+    cli_actions: CliActions = Field(default_factory=CliActions)
 
 
 class LocalEvent(_Model):
@@ -288,6 +309,7 @@ class CancelResult(_Model):
     run_id: str
     cancelled: list[str]
     errors: dict[str, str] = Field(default_factory=dict)
+    cli: str | None = Field(None, description="The scheduler command that cancels the same jobs.")
 
 
 class FileEntry(_Model):

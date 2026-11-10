@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import math
 import statistics
+from shlex import quote as q
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from ..models import Checkpoint, EpochTail, JobView, Progress, RunSnapshot
+from ..models import Checkpoint, CliActions, EpochTail, JobView, Progress, RunSnapshot
 from .cache import Cache
 from .timeutil import fmt_hms, parse_hms, parse_ts
 from .timeutil import num as _num
@@ -111,9 +112,11 @@ LIVE_JOB_STATES = ("queued", "held", "running", "unknown")
 def settle_job_views(snap: RunSnapshot) -> RunSnapshot:
     """A4.1 on a stored snapshot: a job that ended (``ended_at`` comes only from exit/signal markers) is finished,
     whatever scheduler state was cached. Snapshots saved before the rule existed still say ``running``."""
-    for job in snap.jobs:
-        if job.ended_at is not None and job.state in LIVE_JOB_STATES:
-            job.state = "finished"
+    settled = [job for job in snap.jobs if job.ended_at is not None and job.state in LIVE_JOB_STATES]
+    for job in settled:
+        job.state = "finished"
+    if settled:
+        snap.cli_actions = cli_actions(snap)  # the cancel lines list live jobs only
     return snap
 
 
@@ -258,10 +261,11 @@ def derive(f: RunFacts, now: datetime) -> RunSnapshot:
             walltime_limit=s.get("walltime_limit") or target.get("walltime"),
             comment=s.get("comment"),
         )
+        view.walltime_used_s, view.walltime_limit_s = parse_hms(view.walltime_used), parse_hms(view.walltime_limit)
         if (ev_exit or ev_sig) and st in LIVE_JOB_STATES:
             view.state = "finished"  # A4.1: an exit or signal marker beats a scheduler state that hasn't caught up
         comment = (s.get("comment") or "").lower()
-        used_s, lim_s = parse_hms(view.walltime_used), parse_hms(view.walltime_limit)
+        used_s, lim_s = view.walltime_used_s, view.walltime_limit_s
         walltime = (
             ("walltime" in comment and ("exceed" in comment or "killed" in comment))
             or sched_exit == -29
@@ -319,6 +323,9 @@ def derive(f: RunFacts, now: datetime) -> RunSnapshot:
                 status, cause = ("cancelled", None) if job_cancelled else ("unknown", None)
         if status in ("failed", "signaled", "ended"):
             earlier_failed = True
+        if status in ("failed", "signaled", "ended", "removed", "gone"):
+            view.end_cause = cause
+            view.walltime_exceeded = status in ("signaled", "ended") and bool(walltime)  # as `cause` says
         jobs.append(
             _Job(view=view, status=status, cause=cause, walltime=bool(walltime), started=ev_start is not None,
                  exit_code=exit_code)
@@ -337,6 +344,8 @@ def derive(f: RunFacts, now: datetime) -> RunSnapshot:
     epochs_done = None
     if latest_epoch is not None and _row_epoch(latest_epoch) is not None:
         epochs_done = (_row_epoch(latest_epoch) or 0) + 1
+    epochs_left = max(0, epochs_total - epochs_done) if epochs_total and epochs_done is not None else None
+    chain_left = max(1, math.ceil(epochs_left / epochs_per_job)) if epochs_left is not None and epochs_per_job else None
 
     # ---- progress -------------------------------------------------------
     current = next((j for j in jobs if j.status == "running"), None)
@@ -521,6 +530,8 @@ def derive(f: RunFacts, now: datetime) -> RunSnapshot:
         target=target,
         epochs_total=epochs_total,
         epochs_per_job=epochs_per_job,
+        epochs_left=epochs_left,
+        chain_left=chain_left,
         jobs=[j.view for j in jobs],
         progress=progress,
         latest_epoch=latest_epoch,
@@ -534,7 +545,45 @@ def derive(f: RunFacts, now: datetime) -> RunSnapshot:
         stale=f.stale,
         cli=f"credit status {f.run_id}",
     )
+    snap.cli_actions = cli_actions(snap)
     return snap
+
+
+# ---------------------------------------------------------------------------
+# terminal commands (shown by the MCP tools and the GUI alike)
+# ---------------------------------------------------------------------------
+
+
+def cancel_cli(scheduler: str, job_ids: list[str]) -> str | None:
+    """``qdel``/``scancel`` for these jobs; a ``local`` job id ``local-<pid>`` is a process group to TERM."""
+    if not job_ids:
+        return None
+    ids = " ".join(q(j) for j in job_ids)
+    if scheduler == "slurm":
+        return f"scancel {ids}"
+    if scheduler == "local":
+        return "kill -TERM " + " ".join(q("-" + j.removeprefix("local-")) for j in job_ids)
+    return f"qdel {ids}"
+
+
+def cli_actions(run: RunSnapshot) -> CliActions:
+    target = run.target or {}
+    scheduler = str(target.get("scheduler") or "pbs")
+    cluster = q(str(target.get("cluster") or run.host))
+    live = [j for j in run.jobs if j.state in LIVE_JOB_STATES]
+    resume = rollout = None
+    if run.kind == "train":
+        cfg = f"{run.run_dir}/config.yml" if run.run_dir else (run.config or "config.yml")
+        resume = f"credit submit --cluster {cluster} -c {q(cfg)} --reload" + (
+            f" --chain {run.chain_left}" if run.chain_left else "")  # fmt: skip
+        if run.config:
+            rollout = f"credit submit --cluster {cluster} -c {q(run.config)} --mode rollout"
+    return CliActions(
+        resume=resume,
+        cancel=cancel_cli(scheduler, [j.job_id for j in live]),
+        cancel_pending=cancel_cli(scheduler, [j.job_id for j in live if j.state != "running"]),
+        rollout=rollout,
+    )
 
 
 def _pbs_exit_cause(code: int) -> str:
