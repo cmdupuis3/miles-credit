@@ -1,4 +1,4 @@
-"""State mapping (CONTRACTS A1.8), detail strings, health flags and the tqdm fallback."""
+"""State mapping (remote-protocol.md "Run state"), detail strings, health flags and the tqdm fallback."""
 
 import math
 

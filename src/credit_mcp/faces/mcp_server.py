@@ -172,7 +172,8 @@ def headline(run: RunSnapshot) -> RunSnapshot:
 
 def _structured(model: BaseModel) -> dict[str, Any]:
     """JSON-ready structured content. Non-finite floats become null here: the output schemas say `number`, and
-    JSON Schema validators (the SDK client's included) reject A1.15's "NaN" strings. Text summaries still say nan."""
+    JSON Schema validators (the SDK client's included) reject the "NaN" strings of CONTRACTS "Conventions". Text
+    summaries still say nan."""
     return pydantic_core.to_jsonable_python(model.model_dump(), inf_nan_mode="null")
 
 
@@ -279,7 +280,7 @@ def run_summary(r: RunSnapshot) -> str:
 
 
 def run_next(r: RunSnapshot) -> list[str]:
-    """Follow-up calls that fit the run's state and kind (never start_run, A3.2)."""
+    """Follow-up calls that fit the run's state and kind (never start_run, CONTRACTS "MCP surface")."""
     rid, train = r.run_id, r.kind == "train"
     if r.state in ("queued", "running"):
         nxt = [_call("wait_for_run", run_id=rid, until="epoch" if train and r.state == "running" else "state_change")]
@@ -451,7 +452,8 @@ async def _service_error_result(service: "Service", e: ServiceError) -> CallTool
                           structured_content={"error": _structured(info)}, is_error=True)
 
 
-# What a tool call looks like in CREDIT Studio's activity log (Amendment 10): a verb and the id it was given.
+# What a tool call looks like in CREDIT Studio's activity log (CONTRACTS "Activity log and focus"): a verb and the id it
+# was given.
 _TOOL_TEXT = {
     "list_runs": "Listed the runs", "list_experiments": "Listed the experiments", "get_run": "Looked at run", "get_run_metrics": "Read the metrics of",
     "get_run_logs": "Read the log of", "get_run_events": "Read the events of", "diagnose_run": "Diagnosed",
@@ -493,7 +495,8 @@ def _guard(service: "Service") -> Callable[[Callable[..., Awaitable[CallToolResu
     """Wrap a tool body so `ServiceError` becomes a structured isError result. Keeps the signature for the SDK.
 
     Each call is also logged in CREDIT Studio's activity log (the user sees what Claude did), and a result gets one
-    line when the user did something in the studio since Claude last looked, once per batch (Amendment 10)."""
+    line when the user did something in the studio since Claude last looked, once per batch
+    (CONTRACTS "Activity log and focus")."""
     hinted = {"upto": 0}
 
     def deco(fn: Callable[..., Awaitable[CallToolResult]]) -> Callable[..., Any]:
@@ -592,12 +595,12 @@ class SubscriptionBridge:
     """Feeds the MCP subscription bus from `service.subscribe()`.
 
     - One run-level subscription (`run.added`, `run.updated`) for every run: `credit://runs` and
-      `credit://runs/{id}` updates, plus `resources/list_changed` when a run is added. Per A2.3 an all-runs
-      subscription never opens follow channels.
+      `credit://runs/{id}` updates, plus `resources/list_changed` when a run is added. Per CONTRACTS "Sync and follow"
+      an all-runs subscription never opens follow channels.
     - A per-run subscription, only while some MCP client listens on one of that run's sub-resources
       (`/events`, `/metrics`, `/logs`, `/outputs`), so follow channels open only when someone watches.
-    - Subscribed URIs match by path without the query (A3.3); an update is published for every exact URI a
-      client subscribed to, query included, plus the bare URI.
+    - Subscribed URIs match by path without the query (CONTRACTS "MCP surface"); an update is published for every exact
+      URI a client subscribed to, query included, plus the bare URI.
     """
 
     def __init__(self, service: "Service", bus: SubscriptionBus, interval: float = UPDATE_INTERVAL_S) -> None:
@@ -715,7 +718,7 @@ def _strip_query(uri: str) -> str:
 
 
 def _runs_watched(uris: list[str]) -> list[str]:
-    """Run ids whose sub-resources (not the bare snapshot) appear in `uris`, query ignored (A3.3)."""
+    """Run ids whose sub-resources (not the bare snapshot) appear in `uris`, query ignored (CONTRACTS "MCP surface")."""
     ids = set()
     for uri in uris:
         bare = _strip_query(uri)
@@ -1139,11 +1142,11 @@ def build_server(service: "Service", *, bus: SubscriptionBus | None = None) -> M
                        ) -> Annotated[CallToolResult, out.PlanOut]:
         plan = await service.plan_run(kind, config, scheduler=scheduler, cluster=cluster, options=options, host=host)
         plans[plan.plan_id] = plan
-        # A3.2: no result lists start_run in `next`; the text tells the model to get approval first.
+        # CONTRACTS "MCP surface": no result lists start_run in `next`; the text tells the model to get approval first.
         return _result(_wrap(out.PlanOut, plan, next=[]), plan_summary(plan))
 
     def confirm_submit(plan_id: str, ctx: Context) -> Any:
-        """Resolver for start_run: the studio for an inproc host (S4), else the in-chat form (A3.2)."""
+        """Resolver for start_run: the studio for an inproc host (S4), else the in-chat form (CONTRACTS "Approvals")."""
         decision = gate("start_run", {"plan_id": plan_id}, "", ctx)
         if decision == _VIA_STUDIO:
             return decision
@@ -1386,7 +1389,7 @@ def build_server(service: "Service", *, bus: SubscriptionBus | None = None) -> M
 
     finishers["adopt_run"] = lambda d, args: adopted(RunSnapshot.model_validate(d))
 
-    # ---- the bridge to CREDIT Studio's GUI (Amendment 10) ------------------------------------------------
+    # ---- the bridge to CREDIT Studio's GUI (CONTRACTS "Activity log and focus") --------------------------------------
     @tool("get_studio_context", "See what the user is doing in CREDIT Studio", RO,
           "What the user has open in CREDIT Studio (the browser GUI) right now: the experiment, run and tab, and "
           "unsaved config edits. Plus what they did there since you last called this: approved or rejected your "

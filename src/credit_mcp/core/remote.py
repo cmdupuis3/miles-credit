@@ -1,7 +1,7 @@
-"""Typed client for the ``credit.remote`` verbs (CONTRACTS §5.4) over a ``Transport``.
+"""Typed client for the ``credit.remote`` verbs (remote-protocol.md "Verbs") over a ``Transport``.
 
 Maps ``{"ok": false}`` responses to ``ServiceError(code, …)``, failed SSH auth to ``needs_login`` (with the login
-command from §6.2) and network failures to ``unreachable``.
+command from CONTRACTS "ssh (OpenSSH)") and network failures to ``unreachable``.
 """
 
 from __future__ import annotations
@@ -22,7 +22,8 @@ def transport_error_to_service(e: TransportError, transport: Transport) -> Servi
     if e.kind == "needs_login":
         cmd = transport.login_command()
         hint = transport.login_hint()
-        if cmd is None and hint:  # inproc (A7.3): no terminal command; the user connects from CREDIT Studio
+        # inproc (CONTRACTS "Errors"): no terminal command; the user connects from CREDIT Studio
+        if cmd is None and hint:
             return ServiceError(
                 "needs_login",
                 f"Not logged in to {host}. {hint}, then retry.",

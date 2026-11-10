@@ -1,4 +1,4 @@
-"""Public run cursors (CONTRACTS A1.3) and how core merges them.
+"""Public run cursors (remote-protocol.md "Cursors"; CONTRACTS "Sync and follow") and how core merges them.
 
 Shape::
 

@@ -1,4 +1,4 @@
-"""Self-sandboxing for ``credit-mcp serve`` and ``credit-studio`` (DESIGN §10.3, CONTRACTS A8).
+"""Self-sandboxing for ``credit-mcp serve`` and ``credit-studio`` (DESIGN §10.3, CONTRACTS "Self-sandboxing").
 
 At start-up, before importing any dependency but yaml, each of them re-executes itself under an OS sandbox built
 from its settings, then checks that it is confined before doing anything else:

@@ -2,7 +2,7 @@
 
 Events themselves live in the cache (``events`` table, local ``seq``). Subscribers read ``seq > last`` from the
 cache; the bus only wakes them early. Subscribers also poll every 0.5 s so events written by another process sharing
-the cache reach them (CONTRACTS A1.12).
+the cache reach them (CONTRACTS "Processes and ownership").
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Timestamps: ISO-8601 UTC with a ``Z`` suffix and millisecond precision (CONTRACTS conventions)."""
+"""Timestamps: ISO-8601 UTC with a ``Z`` suffix and millisecond precision (CONTRACTS "Conventions")."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""A protocol-faithful, in-process fake of ``credit.remote`` (CONTRACTS §5 + Amendment 1) for tests and demos.
+"""A protocol-faithful, in-process fake of ``credit.remote`` (remote-protocol.md) for tests and demos.
 
 ``FakeHPC`` keeps a real directory tree (ledger, run dirs, event files, ``training_log.csv``, scheduler logs) under a
 tmp dir, a fake scheduler, and a fake clock; ``FakeTransport`` plugs it into core as a host. Faces tests can do::
@@ -509,7 +509,7 @@ class FakeHPC:
             age = datetime.now().timestamp() - cst.st_mtime
             changed = cc.get("size") != cst.st_size or cc.get("mtime") != cst.st_mtime
             if changed and not (text.endswith("\n") and age >= self.csv_settle_s):
-                out["csv_pending"] = True  # A5.4: withheld until it settles
+                out["csv_pending"] = True  # withheld until it settles (remote-protocol.md "RunDelta")
             elif changed:
                 lines = text.splitlines()
                 header, body = lines[0], lines[1:]
@@ -821,7 +821,7 @@ def _dig(d: Any, path: str) -> Any:
 
 
 def read_log(path: Path, off: int, cap: int) -> dict[str, Any] | None:
-    """Log reading per CONTRACTS §5.4 + A1.5 (None when there is nothing new)."""
+    """Log reading per remote-protocol.md "Log text" (None when there is nothing new)."""
     b = path.read_bytes()
     reset = False
     if len(b) < off:

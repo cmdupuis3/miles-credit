@@ -12,13 +12,14 @@ Rules:
   ``hosts``, ``default_host`` and ``subscribe`` (an async generator).
 - Several processes may share ``$CREDIT_MCP_HOME``. The one holding ``flock`` on ``owner.lock`` is the *owner* and
   runs follow channels and background syncs; others only sync on demand and see the owner's events by polling the
-  cache (CONTRACTS A1.12). ``svc.is_owner`` says which.
+  cache (CONTRACTS "Processes and ownership"). ``svc.is_owner`` says which.
 - Reads honour ``max_age_s`` and never fail because a host is offline: they return cached data with ``stale=True``.
   Actions that must reach HPC (plan, start, cancel, write) raise ``ServiceError`` (``credit_mcp.service_api``) with
   code ``needs_login`` or ``unreachable`` instead.
-- ``inproc`` hosts (CONTRACTS A7): the studio holds the SSH session in memory (``begin_login``/``continue_login``).
-  Any other process sends its verbs to the studio (``StudioDelegateTransport``) and never opens SSH itself. A
-  non-studio owner hands ownership to a studio that starts later, so the studio runs the follow channels.
+- ``inproc`` hosts (CONTRACTS "inproc"): the studio holds the SSH session in memory
+  (``begin_login``/``continue_login``). Any other process sends its verbs to the studio (``StudioDelegateTransport``)
+  and never opens SSH itself. A non-studio owner hands ownership to a studio that starts later, so the studio runs the
+  follow channels.
 """
 
 from __future__ import annotations
@@ -258,7 +259,7 @@ class Service:
             self._owner_tasks.add(self._spawn(self._studio_watch()))
         self._update_follow()
 
-    # ---- inproc hosts and the studio (A7) ----------------------------------
+    # ---- inproc hosts and the studio (CONTRACTS "inproc") -----------------
     def make_inproc(self, prof: HostProfile, connector: Any = None, client_factory: Any = None) -> InprocTransport:
         session = InprocSSHTransport(prof, self.home, connector=connector)
         delegate = StudioDelegateTransport(prof, self.home, client_factory=client_factory)
@@ -297,7 +298,8 @@ class Service:
         return not self.studio and bool(self._inproc_hosts()) and read_studio_info(self.home) is not None
 
     async def _studio_watch(self) -> None:
-        """A non-studio owner hands ownership to a studio that starts later (A1.12 + A7.3)."""
+        """A non-studio owner hands ownership to a studio that starts later (CONTRACTS "Processes and ownership",
+        "Delegation to the studio")."""
         while self.is_owner:
             await asyncio.sleep(STUDIO_WATCH_S)
             if not self._studio_elsewhere():
@@ -331,7 +333,9 @@ class Service:
             raise ServiceError("unsupported", "log in from CREDIT Studio")
 
     async def begin_login(self, host: str) -> dict[str, Any]:
-        """Start logging in to an `inproc` host: {login_id, state, prompts, instructions, host_key} (A7.2)."""
+        """Start logging in to an `inproc` host (CONTRACTS "Logging in to an inproc host").
+
+        Returns {login_id, state, prompts, instructions, host_key}."""
         t = self._inproc(host)
         self._login_allowed()
         res = await t.session.begin_login()
@@ -341,7 +345,8 @@ class Service:
     async def continue_login(
         self, host: str, login_id: str, responses: list[str] | None = None, trust_host_key: bool = False
     ) -> dict[str, Any]:
-        """Answer the prompts of a login, or confirm a first-seen host key (A7.2)."""
+        """Answer the prompts of a login, or confirm a first-seen host key
+        (CONTRACTS "Logging in to an inproc host")."""
         t = self._inproc(host)
         self._login_allowed()
         res = await t.session.continue_login(login_id, responses=responses, trust_host_key=trust_host_key)
@@ -368,13 +373,13 @@ class Service:
     async def remote_call(
         self, host: str, verb: str, request: dict[str, Any] | None = None, timeout_s: float | None = None
     ) -> dict[str, Any]:
-        """One verb over this process's own transport (the studio side of A7.3); never delegates again. Returns the
-        remote response object."""
+        """One verb over this process's own transport (the studio side of CONTRACTS "Delegation to the studio"); never
+        delegates again. Returns the remote response object."""
         h = self._host(host)
         if not isinstance(verb, str) or not REMOTE_VERB.match(verb):
             raise ServiceError("bad_request", "verb must be a credit.remote verb name")
         if verb == "follow":
-            raise ServiceError("unsupported", "follow is not delegated; only the owner follows (A1.12)")
+            raise ServiceError("unsupported", "follow is not delegated; only the owner follows")
         if request is not None and not isinstance(request, dict):
             raise ServiceError("bad_request", "request must be an object")
         from .remote import HEAVY_TIMEOUT_S, HEAVY_VERBS, LIGHT_TIMEOUT_S
@@ -450,7 +455,7 @@ class Service:
         host = self._run_row(run_id)["host"]
         if host in self.transports:
             return host
-        for h in self.transports:  # A1.13: any profile of the same site may serve the run
+        for h in self.transports:  # any profile of the same site may serve the run (CONTRACTS "Sync and follow")
             if self.engine_().sites.site_of(h) == self.engine_().sites.site_of(host):
                 return h
         raise ServiceError("unknown_host", f"Run {run_id} belongs to host {host!r}, which is not configured.")
@@ -469,7 +474,8 @@ class Service:
             self.engine_().emit(None, host, "connection.changed", data)
 
     def _degrade(self, host: str, e: ServiceError) -> bool:
-        """A4.3: True when a read may fall back to cached data (offline, or a crashed/internal verb)."""
+        """True when a read may fall back to cached data: offline, or a crashed/internal verb
+        (CONTRACTS "Run state and health")."""
         if e.code not in OFFLINE_CODES:
             return False
         if e.code != "internal":
@@ -742,7 +748,7 @@ class Service:
     ) -> Plan:
         h = self._host(host)
         opts = dict(options or {})
-        opts.pop("created_by", None)  # A1.2: created_by only goes to submit
+        opts.pop("created_by", None)  # created_by only goes to submit (remote-protocol.md "Plan options")
         remote_plan = await self._remote(h).plan(kind, config, scheduler, cluster, opts)
         plan = self.planner_().store(h, remote_plan)
         plan.budget = await self._plan_budget(h, plan.gpu_hours_estimate)
@@ -842,7 +848,7 @@ class Service:
         return snap
 
     async def resume_run(self, run_id: str, options: dict[str, Any] | None = None) -> Plan:
-        """Plan a new run continuing a train run (`resume_from`, CONTRACTS A1.7); goes through start_run."""
+        """Plan a new run continuing a train run (`resume_from`, CONTRACTS "MCP surface"); goes through start_run."""
         row = self._run_row(run_id)
         snap = self._snapshot(run_id)
         if snap.kind != "train":
@@ -1041,7 +1047,7 @@ class Service:
                     await progress(elapsed, timeout_s, f"waiting for approval {approval_id} in CREDIT Studio")
             await asyncio.sleep(min(1.0 if not self.studio else 0.25, max(0.01, timeout_s - elapsed)))
 
-    # ---- the bridge between agents and CREDIT Studio (Amendment 10) ---------------------------------------
+    # ---- the bridge between agents and CREDIT Studio (CONTRACTS "Activity log and focus") -------
     async def record_activity(self, actor: Literal["user", "agent"], kind: str, text: str, *, key: str | None = None,
                               run_id: str | None = None, save_loc: str | None = None, path: str | None = None,
                               host: str | None = None, data: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -1066,7 +1072,7 @@ class Service:
         """Ask the GUI to show a banner pointing at a run or experiment. Returns ``{shown, gui_open}``."""
         return await self.studio_side.show_in_studio(run_id, save_loc, tab, note)
 
-    # ---- Claude's guide: a stack of GUI elements for the user to click (Amendment 11) -------------------------
+    # ---- Claude's guide: a stack of GUI elements for the user to click (CONTRACTS "Guides") -------------------
     async def get_guide(self) -> GuideState:
         return await self.studio_side.get_guide()
 
@@ -1251,7 +1257,8 @@ class Service:
                        fields=fdata, as_of=snap.as_of, stale=stale)  # fmt: skip
 
     def _vars_index(self, run_id: str) -> dict[str, dict[str, int]]:
-        """Per event file: column -> index from the latest metrics.schema in that file (A1.19)."""
+        """Per event file: column -> index from the latest metrics.schema in that file
+        (remote-protocol.md "Event types")."""
         out: dict[str, dict[str, int]] = {}
         for ev in self.cache_().events_of(run_id, ["metrics.schema"]):
             cols = (ev.get("data") or {}).get("columns") or []
@@ -1441,7 +1448,8 @@ class Service:
     ) -> AsyncIterator[LocalEvent]:
         cache = self.cache_()
         last = cache.max_seq() if after is None else int(after)
-        # A2.3: only explicit run_ids keep follow channels open; an all-runs subscription never opens one.
+        # CONTRACTS "Sync and follow": only explicit run_ids keep follow channels open; an all-runs subscription never
+        # opens one.
         keys = list(run_ids) if run_ids else []
         if keys:
             self._acquire(keys)
@@ -1541,7 +1549,8 @@ class Service:
         self._schedule_sync(f"term:{run_id}", run_id, 2.0)
 
     def _on_csv_pending(self, run_id: str) -> None:
-        """A5.4: the CSV was withheld (still settling); resync ~3 s later, even for a terminal run.
+        """CONTRACTS "Sync and follow": the CSV was withheld (still settling); resync ~3 s later, even for a terminal
+        run.
 
         Gives up after 5 minutes of continuous pending (a CSV whose last line never gets terminated).
         """
@@ -1558,7 +1567,7 @@ class Service:
 
 CSV_PENDING_RESYNC_S = 3.0
 SUBMIT_BASE_TIMEOUT_S = 60.0
-SUBMIT_PER_JOB_TIMEOUT_S = 130.0  # each qsub/sbatch may take up to 120 s (A5.5)
+SUBMIT_PER_JOB_TIMEOUT_S = 130.0  # each qsub/sbatch may take up to 120 s (CONTRACTS "Calling credit.remote")
 
 
 def _matches(until: str, evs: list[dict[str, Any]], start_state: str) -> bool:

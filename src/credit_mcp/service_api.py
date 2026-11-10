@@ -23,7 +23,7 @@ APPROVAL_ACTIONS: tuple[str, ...] = get_args(ApprovalAction)
 class ServiceError(Exception):
     """A failure the faces should show to the user/model as-is.
 
-    `code` is one of the credit.remote error codes (CONTRACTS.md §5.1) or a
+    `code` is one of the credit.remote error codes (remote-protocol.md "Error codes") or a
     laptop-side code: needs_login, unreachable, plan_expired, unknown_host,
     unknown_run.
     """

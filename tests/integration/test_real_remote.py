@@ -52,7 +52,7 @@ async def test_lifecycle(hpc_env):
             assert e.code == "needs_dependency"
         rid = await start_local(svc, cfg)
         await wait_finished(svc, rid)
-        await asyncio.sleep(2.2)  # A1.6: the CSV is only read once it has settled for 2 s
+        await asyncio.sleep(2.2)  # the CSV is only read once it has settled for 2 s (remote-protocol.md "CSV rows")
         snap = await svc.get_run(rid, max_age_s=0)
         assert snap.state == "completed", snap.detail
         assert snap.detail == "Completed · 3 epochs"

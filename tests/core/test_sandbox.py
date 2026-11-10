@@ -1,4 +1,5 @@
-"""Self-sandboxing (DESIGN §10.3, CONTRACTS A8): the specs, the profiles, fail-closed start-up, and enforcement.
+"""Self-sandboxing (DESIGN §10.3, CONTRACTS "Self-sandboxing"): the specs, the profiles, fail-closed start-up, and
+enforcement.
 
 The enforcement tests run a real Seatbelt sandbox, so they skip where one can't be started (inside another
 sandbox, such as an agent's, or off macOS).

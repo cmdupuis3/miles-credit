@@ -4,8 +4,8 @@ Ported from the troubleshooting table in ``credit/cli/_ask.py`` (``_CREDIT_SYSTE
 preflight ``DATA LOADING HANG DETECTED`` banner, c10d ``RendezvousConnectionError``, NaN loss, walltime / TERM,
 a cancelled ``afterok`` chain, ``KeyError`` on registry keys, and checkpoint-not-found.
 
-Inputs are plain data: the snapshot, the remote ``diagnose`` result (traceback, banners, excerpt; CONTRACTS A1.18)
-or a log tail, and the ``error`` event. ``diagnose(...)`` is pure so the rules are unit-testable.
+Inputs are plain data: the snapshot, the remote ``diagnose`` result (traceback, banners, excerpt; remote-protocol.md
+"diagnose") or a log tail, and the ``error`` event. ``diagnose(...)`` is pure so the rules are unit-testable.
 """
 
 from __future__ import annotations

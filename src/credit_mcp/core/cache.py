@@ -4,9 +4,9 @@ Concurrency rules:
 
 - WAL journal, ``busy_timeout``, and every write transaction opened with ``BEGIN IMMEDIATE`` so two processes
   queue on the write lock instead of failing with ``SQLITE_BUSY`` on a read→write upgrade.
-- Remote events are stored with ``UNIQUE(run_id, file, off)`` (CONTRACTS A1.3), so applying the same delta twice —
-  a retried sync, overlapping sync and follow deliveries, or two processes — never duplicates an event. (Events
-  without an ``off`` fall back to a content hash.)
+- Remote events are stored with ``UNIQUE(run_id, file, off)`` (CONTRACTS "Processes and ownership"), so applying the
+  same delta twice — a retried sync, overlapping sync and follow deliveries, or two processes — never duplicates an
+  event. (Events without an ``off`` fall back to a content hash.)
 - Local ``seq`` is the AUTOINCREMENT rowid of ``events``: monotonic across both processes.
 
 Within a process one connection is shared under an RLock (the calls are short); callers run on the event loop.
@@ -263,7 +263,7 @@ class Cache:
                 (key, _j(value), time.time()),
             )
 
-    # ---- activity (CREDIT Studio's log of what the user and agents did; Amendment 10) ----------------------
+    # ---- activity (CREDIT Studio's log of what the user and agents did; CONTRACTS "Activity log and focus") --
     def add_activity(self, actor: str, kind: str, key: str, text: str, refs: dict[str, Any], data: dict[str, Any],
                      now: float, no_coalesce_upto: int = 0) -> int:  # fmt: skip
         """Append an entry, or bump the newest one when it is the same (actor, key) within ACTIVITY_COALESCE_S.
@@ -319,7 +319,8 @@ class Cache:
         c.execute("INSERT OR IGNORE INTO hosts(host) VALUES(?)", (host,))
 
     def set_host_ok(self, host: str, ledger_offset: int | None, as_of: str | None, ledger_reset: bool = False) -> None:
-        """Record a successful sync. The ledger offset only moves forward, except after ``ledger_reset`` (A1.14)."""
+        """Record a successful sync. The ledger offset only moves forward, except after ``ledger_reset``
+        (remote-protocol.md "The ledger")."""
         with self.tx() as c:
             self._ensure_host(c, host)
             if ledger_offset is not None:
@@ -425,7 +426,7 @@ class Cache:
             c.execute("UPDATE runs SET finalized=? WHERE run_id=?", (1 if finalized else 0, run_id))
 
     def has_child(self, run_id: str) -> bool:
-        """True when another known run names this one as its ``parent_run_id`` (A5.3)."""
+        """True when another known run names this one as its ``parent_run_id`` (remote-protocol.md "Run state")."""
         needle = f'%"parent_run_id":{json.dumps(run_id)}%'
         r = self._q1("SELECT 1 FROM runs WHERE run_id<>? AND (ledger LIKE ? OR run_json LIKE ?) LIMIT 1",
                      (run_id, needle, needle))  # fmt: skip
@@ -464,7 +465,8 @@ class Cache:
         reset_csv: bool = False,
         reset_logs: list[str] | None = None,
     ) -> Any:
-        """Store a run cursor, merged (max per key, CONTRACTS A1.3) with the stored one. Returns what was stored.
+        """Store a run cursor, merged (max per key, CONTRACTS "Sync and follow") with the stored one. Returns what was
+        stored.
 
         A delta that reset the CSV or a log (the file shrank or was rewritten) carries a *smaller* cursor that must
         win over the stored one, or every later sync would see the shrink again; ``reset_csv``/``reset_logs`` say so.

@@ -1,6 +1,6 @@
 """The sync engine: one batched ``sync`` call per site, applying deltas to the cache and emitting local events.
 
-Policy (CONTRACTS §5.4 ``sync`` as amended by A1.9 and A1.13):
+Policy (remote-protocol.md "sync"; CONTRACTS "Sync and follow"):
 
 - ``progress: "latest"`` for runs seen for the first time and runs not refreshed for over an hour (charts come
   from ``history``); ``"all"`` otherwise. A request mixing both kinds is split in two calls.
@@ -40,7 +40,7 @@ TERMINAL_TYPES = {"job.exited", "job.signaled", "train.stopped", "error", "run.c
 
 
 class Sites:
-    """Groups host profiles that share one GLADE home (A1.13), from cached ``hello`` results."""
+    """Groups host profiles that share one GLADE home (CONTRACTS "Sync and follow"), from cached ``hello`` results."""
 
     def __init__(self, cache: Cache, hosts: list[str]):
         self.cache = cache
@@ -153,8 +153,8 @@ class SyncEngine:
         allg = {r: c for r, c in cursors.items() if r not in latest}
 
         report = SyncReport(host=host, as_of=None, runs_updated=0, new_runs=0, events=0)
-        # A1.9: the call that reads the ledger always uses progress "latest" (first sight of new runs); runs synced
-        # recently go in a separate "all" call.
+        # CONTRACTS "Sync and follow": the call that reads the ledger always uses progress "latest" (first sight of new
+        # runs); runs synced recently go in a separate "all" call.
         calls: list[tuple[str, dict[str, Any], bool]] = []
         if ledger or latest:
             calls.append(("latest", latest, ledger))
@@ -233,7 +233,7 @@ class SyncEngine:
         report.as_of = parse_ts(as_of)
         report.new_runs = len(new_runs)
         parents = set()
-        for run_id in new_runs:  # A5.3: a parent's state changes once a resumed child appears
+        for run_id in new_runs:  # a resumed child changes its parent's state (remote-protocol.md "Run state")
             led = (self.cache.run_row(run_id) or {}).get("ledger") or {}
             if led.get("parent_run_id") and self.cache.run_row(led["parent_run_id"]) is not None:
                 parents.add(str(led["parent_run_id"]))
@@ -248,7 +248,8 @@ class SyncEngine:
         return report
 
     def _maybe_finalize(self, run_id: str) -> None:
-        """A5.4: all jobs terminal and no CSV pending after a sync → ignore later CSV/log parts for this run."""
+        """CONTRACTS "Sync and follow": all jobs terminal and no CSV pending after a sync → ignore later CSV/log parts
+        for this run."""
         if run_id in self.csv_pending:
             return
         row = self.cache.run_row(run_id)
@@ -312,8 +313,8 @@ class SyncEngine:
 
         Overlapping deliveries (sync and follow both carrying the same bytes) are made harmless: events dedupe on
         ``(run_id, file, off)``, log parts at or below the stored offset are dropped, and ``csv.rows`` is emitted only
-        for rows not stored yet. Stale resets (older than what is stored) are ignored (A5.4), and finalized runs
-        ignore CSV and log parts entirely.
+        for rows not stored yet. Stale resets (older than what is stored) are ignored (CONTRACTS "Sync and follow"),
+        and finalized runs ignore CSV and log parts entirely.
         """
         ts = as_of or iso(self.clock())
         n_new = 0
@@ -404,13 +405,13 @@ class SyncEngine:
     def _accept_log_reset(
         jk: str, stored: dict[str, Any] | None, stored_cur: dict[str, Any], new_cur: dict[str, Any], req_cursor: Any
     ) -> bool:
-        """A5.4: accept a log reset unless it is older than what is stored."""
+        """Accept a log reset unless it is older than what is stored (CONTRACTS "Sync and follow")."""
         if stored is None:
             return True
         st = (stored_cur.get("logs") or {}).get(jk) or {}
         nw = (new_cur.get("logs") or {}).get(jk) or {}
         if not st or st.get("path") != nw.get("path"):
-            return True  # new log identity (A5.7)
+            return True  # new log identity (remote-protocol.md "Log text")
         if isinstance(req_cursor, dict) and ((req_cursor.get("logs") or {}).get(jk) or {}) == st:
             return True  # nobody advanced this log since the request was sent: the reset is current
         st_size, nw_size = _num(st.get("size")), _num(nw.get("size"))

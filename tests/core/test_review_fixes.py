@@ -1,4 +1,5 @@
-"""Regression tests for review round 1 (reproductions r1-r6) and Amendments 4-5."""
+"""Regression tests for review round 1 (reproductions r1-r6) and the fixes that followed
+(remote-protocol.md "Run state"; CONTRACTS "Sync and follow")."""
 
 import asyncio
 import json
@@ -117,7 +118,7 @@ async def test_hung_ssh_child_is_killed(tmp_path):
     assert e.value.kind == "timeout" and time.monotonic() - t0 < 5
 
 
-# ---- 5. stale resets are ignored (A5.4) ------------------------------------------------------------------------------
+# ---- 5. stale resets are ignored (CONTRACTS "Sync and follow") -------------------------------------------------------
 async def test_stale_reset_ignored(svc):
     e = svc.engine
     rid = "r1"
@@ -143,7 +144,7 @@ async def test_stale_reset_ignored(svc):
     assert svc.cache.get_cursor(rid)["csv"]["rows"] == 21
 
 
-# ---- 6. csv_pending resync and finalization (A5.4) -----------------------------------------------------------------
+# ---- 6. csv_pending resync and finalization (CONTRACTS "Sync and follow") -------------------------------------------
 async def test_csv_pending_resync_and_finalization(svc, hpc):
     svc.csv_pending_resync_s = 0.1
     hpc.csv_settle_s = 3600  # the CSV is "still settling"
@@ -199,11 +200,12 @@ async def test_resumed_parent_not_judged_by_csv(svc, hpc):
     hpc.train_epoch(parent, 1, epoch=1, batches=1, proc=False)
     hpc.finish_job(parent, 1, 0)
     await svc.sync()
-    assert (await svc.get_run(parent, max_age_s=None)).state == "completed"  # A4.1 CSV rule
+    # the CSV rule (remote-protocol.md "Run state")
+    assert (await svc.get_run(parent, max_age_s=None)).state == "completed"
     hpc.create_run(parent_run_id=parent)
     await svc.sync()
     s = await svc.get_run(parent, max_age_s=0)
-    assert s.state == "stopped"  # A5.3
+    assert s.state == "stopped"  # a resumed parent (remote-protocol.md "Run state")
 
 
 # ---- 9. smaller issues -------------------------------------------------------------------------------------------------
@@ -298,7 +300,7 @@ async def test_run_added_survives_failing_later_call(svc, hpc, monkeypatch):
     assert added == [b]
 
 
-# ---- submit-side events (A5.5) and structured submit errors (A1.19) ----------------------------------------------------
+# ---- submit-side events (remote-protocol.md "Event types") and submit errors (CONTRACTS "Run state and health") ---
 async def test_submit_failed_and_unconfirmed_intent_are_surfaced(svc, hpc):
     rid = hpc.create_run(jobs=1)
     hpc.emit(rid, None, "submit", "job.submitting", {"index": 2, "job_name": f"{rid}-2"})

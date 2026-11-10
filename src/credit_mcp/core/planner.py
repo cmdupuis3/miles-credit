@@ -1,4 +1,5 @@
-"""Plans: the remote ``plan`` result held under a ``plan_id`` with a TTL (CONTRACTS §6.4, A1.2, A1.7).
+"""Plans: the remote ``plan`` result held under a ``plan_id`` with a TTL (CONTRACTS "Identifiers"; remote-protocol.md
+"plan", "Resuming a run").
 
 ``start_run`` re-validates the plan (expired or unknown → ``plan_expired``) and sends
 ``submit {request, scripts_sha256, config_sha256, created_by}``. Submit is idempotent on HPC (an existing run_dir
@@ -93,7 +94,7 @@ class Planner:
     def submit_request(remote_plan: dict[str, Any], created_by: str) -> dict[str, Any]:
         req = remote_plan.get("request")
         if not req:
-            raise ServiceError("bad_request", "plan has no `request`; the remote credit.remote is too old (needs A1.2)")
+            raise ServiceError("bad_request", "plan has no `request`; the remote credit.remote is too old")
         return {
             "request": req,
             "scripts_sha256": list(remote_plan.get("scripts_sha256") or []),

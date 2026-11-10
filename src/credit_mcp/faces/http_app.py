@@ -11,13 +11,15 @@ Routes:
 - `/`           the CREDIT Studio GUI (`static/gui/`, built from cmd/credit-gui) with a strict CSP; without a build,
                 a placeholder page that says how to build it
 - `/assets/*`   the GUI's scripts, styles and fonts (same auth as everything else)
-- `/api/hosts/{host}/login[/{login_id}]`, `/api/hosts/{host}/logout`: the in-process SSH login (CONTRACTS A7.2)
-- `/api/remote/{host}`: one credit.remote verb over the studio's session, for other credit-mcp processes (A7.3)
+- `/api/hosts/{host}/login[/{login_id}]`, `/api/hosts/{host}/logout`: the in-process SSH login
+  (CONTRACTS "Logging in to an inproc host")
+- `/api/remote/{host}`: one credit.remote verb over the studio's session, for other credit-mcp
+  processes (CONTRACTS "Delegation to the studio")
 
 While serving, the app lifespan writes `$CREDIT_MCP_HOME/studio.json` (0600) so stdio `credit-mcp` processes can
 find the studio, and removes it on shutdown.
 
-Security (CONTRACTS A1.17): binds 127.0.0.1 by default; every request must carry a loopback `Host` with the
+Security (CONTRACTS "Authentication"): binds 127.0.0.1 by default; every request must carry a loopback `Host` with the
 served port; non-GET requests with a foreign `Origin` are refused; everything except `/healthz` and `/login`
 needs `Authorization: Bearer <token>` or the `credit_studio` cookie. The token is compared with
 `hmac.compare_digest` and never logged or echoed.
@@ -169,7 +171,7 @@ class RemoteRequest(BaseModel):
 
 
 class ActivityRequest(BaseModel):
-    """An activity entry. The actor comes from the authentication, not the body (Amendment 10)."""
+    """An activity entry. The actor comes from the authentication, not the body (CONTRACTS "Activity log and focus")."""
 
     kind: str = Field(max_length=40)
     text: str = Field(max_length=300)
@@ -221,7 +223,8 @@ MAX_ACTIVITY_DATA = 8192
 
 
 def _dump(obj: Any) -> Any:
-    """JSON-ready data. Models serialize NaN/Inf as strings (A1.15); other floats are sanitized the same way."""
+    """JSON-ready data. Models serialize NaN/Inf as strings (CONTRACTS "Conventions"); other floats are sanitized the
+    same way."""
     if isinstance(obj, BaseModel):
         return json.loads(obj.model_dump_json())
     if isinstance(obj, list):
@@ -554,7 +557,8 @@ def create_app(
             raise ServiceError("approval_required", f"{what} needs a person in CREDIT Studio's browser tab.",
                                fix="Ask for it through an MCP tool (it queues an approval), or do it in the studio.")
     async def did(r: Request, kind: str, text: str, **refs: Any) -> None:
-        """Log something the person did in the browser (Amendment 10). Never fails the request it describes."""
+        """Log something the person did in the browser (CONTRACTS "Activity log and focus"). Never fails the request it
+        describes."""
         if getattr(r.state, "auth", None) != "session":
             return
         data = refs.pop("data", None)
@@ -723,7 +727,7 @@ def create_app(
         return await s.read_file(q["path"], offset=_int(q.get("offset"), 0) or 0,
                                  length=_int(q.get("length"), 1048576) or 1048576, host=q.get("host"))
 
-    # ---- in-process SSH login and delegation (A7) ------------------------------
+    # ---- in-process SSH login and delegation (CONTRACTS "inproc") ------------------------------
     async def login_begin(r: Request) -> Any:
         session_only(r, "Logging in")
         return await s.begin_login(r.path_params["host"])
@@ -785,7 +789,7 @@ def create_app(
                         "state": res.get("state")})  # fmt: skip
         return res
 
-    # ---- Claude's guide (Amendment 11) -------------------------------------------------------------------
+    # ---- Claude's guide (CONTRACTS "Guides") -------------------------------------------------------------------
     async def guide_get(r: Request) -> Any:
         return await s.get_guide()
 
@@ -816,7 +820,7 @@ def create_app(
                       f"{'' if len(before.steps) == 1 else 's'} left", data={"left": len(before.steps)})  # fmt: skip
         return after
 
-    # ---- the bridge between agents and the GUI (Amendment 10) ---------------------------------------------
+    # ---- the bridge between agents and the GUI (CONTRACTS "Activity log and focus") ----------------------------------
     async def activity_list(r: Request) -> Any:
         q = r.query_params
         return await s.list_activity(limit=_int(q.get("limit"), 200) or 200, before=_int(q.get("before"), None))

@@ -38,7 +38,7 @@ ACTIVITY_TYPES = [
     "preprocess.progress",
 ]
 SCRIPT_TYPES = ["job.submitting", "job.submitted", "job.submit_failed", "job.started", "job.exited", "job.signaled"]
-SUBMIT_INTENT_GRACE_S = 180.0  # submit_job times out after 120 s (A5.5)
+SUBMIT_INTENT_GRACE_S = 180.0  # submit_job times out after 120 s (remote-protocol.md "submit")
 
 
 @dataclass
@@ -110,8 +110,9 @@ LIVE_JOB_STATES = ("queued", "held", "running", "unknown")
 
 
 def settle_job_views(snap: RunSnapshot) -> RunSnapshot:
-    """A4.1 on a stored snapshot: a job that ended (``ended_at`` comes only from exit/signal markers) is finished,
-    whatever scheduler state was cached. Snapshots saved before the rule existed still say ``running``."""
+    """The job view (CONTRACTS "Run state and health") on a stored snapshot: a job that ended (``ended_at`` comes only
+    from exit/signal markers) is finished, whatever scheduler state was cached. Snapshots saved before the rule existed
+    still say ``running``."""
     settled = [job for job in snap.jobs if job.ended_at is not None and job.state in LIVE_JOB_STATES]
     for job in settled:
         job.state = "finished"
@@ -220,7 +221,7 @@ def derive(f: RunFacts, now: datetime) -> RunSnapshot:
     cancelled_ids = set((cancelled or {}).get("job_ids") or [])
 
     jobs: list[_Job] = []
-    # submit.jsonl's job.submitted is authoritative when run.json lags (A1.2).
+    # submit.jsonl's job.submitted wins when run.json lags (remote-protocol.md "Jobs: submit.jsonl is authoritative").
     by_id: dict[str, dict[str, Any]] = {str(j.get("job_id")): dict(j) for j in rj.get("jobs") or [] if j.get("job_id")}
     for ev in f.script_events:
         if ev["type"] == "job.submitted":
@@ -263,7 +264,7 @@ def derive(f: RunFacts, now: datetime) -> RunSnapshot:
         )
         view.walltime_used_s, view.walltime_limit_s = parse_hms(view.walltime_used), parse_hms(view.walltime_limit)
         if (ev_exit or ev_sig) and st in LIVE_JOB_STATES:
-            view.state = "finished"  # A4.1: an exit or signal marker beats a scheduler state that hasn't caught up
+            view.state = "finished"  # an exit or signal marker beats a scheduler state that hasn't caught up
         comment = (s.get("comment") or "").lower()
         used_s, lim_s = view.walltime_used_s, view.walltime_limit_s
         walltime = (
@@ -276,7 +277,7 @@ def derive(f: RunFacts, now: datetime) -> RunSnapshot:
         job_cancelled = job_id in cancelled_ids
 
         exit_code = code
-        if ev_exit or ev_sig:  # A1.4: job.signaled without job.exited is terminal too
+        if ev_exit or ev_sig:  # job.signaled without job.exited is terminal too (remote-protocol.md "Batch scripts")
             if signal:
                 status = "signaled"
                 if walltime:
@@ -365,14 +366,14 @@ def derive(f: RunFacts, now: datetime) -> RunSnapshot:
         cp_epoch = _row_epoch(latest_epoch)
         cp_from_csv = cp_epoch is not None
 
-    # ---- state (CONTRACTS A1.8 + A4.1 + A5.2 + A5.3, applied in order) -------
+    # ---- state (remote-protocol.md "Run state", applied in order) ---------------
     statuses = [j.status for j in jobs]
     removed = [j.view.index for j in jobs if j.status == "removed"]
     focus: _Job | None = None  # the last job that started (marker or exec host)
     for j in jobs:
         if j.started or j.view.exec_host:
             focus = j
-    # A5.2: a job's train.stopped / error come only from its own <job_key>.proc.jsonl.
+    # A job's train.stopped / error come only from its own <job_key>.proc.jsonl.
     fk = focus.view.job_key if focus is not None else None
     stopped_ev = _job_last(f.stopped_events, fk) if fk else None
     error_ev = _job_last(f.error_events, fk) if fk else None
@@ -389,7 +390,7 @@ def derive(f: RunFacts, now: datetime) -> RunSnapshot:
     has_cancel = f.cancelled_event is not None or bool(rj.get("cancelled"))
     active = "running" in statuses or "queued" in statuses
     state: str
-    if has_cancel and (scope != "pending" or not active):  # A4.1: pending-cancel doesn't preempt running/queued
+    if has_cancel and (scope != "pending" or not active):  # pending-cancel doesn't preempt running/queued
         state = "cancelled"
     elif "running" in statuses:
         state = "running"
@@ -406,9 +407,9 @@ def derive(f: RunFacts, now: datetime) -> RunSnapshot:
             state = "failed"
         elif exit_ok and kind == "train" and stop_reason is None:
             if f.has_child:
-                state = "stopped"  # A5.3: a resumed parent is never judged by the CSV rule
+                state = "stopped"  # a resumed parent is never judged by the CSV rule
             elif epochs_done is None:
-                state = "unknown"  # A4.1: no sink and no CSV
+                state = "unknown"  # no sink and no CSV
             elif epochs_total and epochs_done < epochs_total:
                 state = "stopped"
             else:
@@ -428,7 +429,7 @@ def derive(f: RunFacts, now: datetime) -> RunSnapshot:
                 stop_reason = f"exit {focus.exit_code}"
     elif state == "cancelled" and not stop_reason:
         stop_reason = "cancelled"
-    # ---- submit problems (A5.5): refused jobs, and intents that never got a job id ----------
+    # ---- submit problems (CONTRACTS "Run state and health"): refused jobs, and intents that never got a job id -------
     submitted_idx = {_int(j.get("index")) for j in rj_jobs}
     intents: dict[int, dict[str, Any]] = {}
     refused: dict[int, dict[str, Any]] = {}
@@ -480,7 +481,7 @@ def derive(f: RunFacts, now: datetime) -> RunSnapshot:
     if state == "running" and current is not None:
         jk = current.view.job_key
         proc = f.proc.get(jk)
-        if proc and proc.get("started"):  # A1.8: lost requires process.started in the current job
+        if proc and proc.get("started"):  # lost requires process.started in the current job
             last_life = parse_ts(proc.get("last_alive")) or parse_ts(proc.get("last_ts"))
             silent = _secs(ref, last_life)
             if silent is not None and silent > LOST_AFTER_S:

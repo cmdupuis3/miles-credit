@@ -21,7 +21,7 @@ ConnectionState = Literal["connected", "needs_login", "unreachable", "local"]
 
 
 class _Model(BaseModel):
-    # NaN/Inf travel as "NaN"/"Infinity"/"-Infinity" (CONTRACTS A1.15), so JSON stays valid when a run diverges.
+    # NaN/Inf travel as "NaN"/"Infinity"/"-Infinity" (CONTRACTS "Conventions"), so JSON stays valid when a run diverges.
     model_config = ConfigDict(extra="allow", populate_by_name=True, ser_json_inf_nan="strings")
 
 
@@ -193,7 +193,7 @@ class Checkpoint(_Model):
 
 
 class EpochTail(_Model):
-    """The last epochs of one loss column, enough for a sparkline (CONTRACTS Amendment 9)."""
+    """The last epochs of one loss column, enough for a sparkline (CONTRACTS "Run state and health")."""
 
     metric: str = Field(description="The training_log.csv column: the one `best` is judged on (valid_loss if any).")
     epochs: list[int | None] = Field(description="The epoch of each value.")
@@ -390,7 +390,7 @@ class Outputs(_Model):
     stale: bool = False
 
 
-# ---- the bridge between Claude and CREDIT Studio (CONTRACTS Amendment 10; credit-gui DESIGN §5.10) -------------
+# ---- the bridge between Claude and CREDIT Studio (CONTRACTS "Activity log and focus"; credit-gui DESIGN §5.10) --
 
 
 class ActivityEntry(_Model):
@@ -430,7 +430,7 @@ class StudioFocus(_Model):
     updated_at: datetime | None = None
 
 
-# What a guide step can point at in CREDIT Studio's GUI (Amendment 11). The GUI marks these elements with
+# What a guide step can point at in CREDIT Studio's GUI (CONTRACTS "Guides"). The GUI marks these elements with
 # `data-guide="<target>"`; its tests check that every fixed target is marked somewhere.
 GUIDE_FIXED_TARGETS = (
     "nav:new", "nav:all", "nav:approvals", "nav:activity", "button:sync",
@@ -516,7 +516,7 @@ class HostKey(_Sparse):
 
 
 class LoginStep(_Sparse):
-    """One step of the in-process SSH login, relayed to the Connect dialog (CONTRACTS A7.2)."""
+    """One step of the in-process SSH login, for the Connect dialog (CONTRACTS "Logging in to an inproc host")."""
 
     login_id: str | None
     state: Literal["prompt", "confirm_host_key", "connected", "failed"]

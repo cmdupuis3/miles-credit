@@ -1,11 +1,11 @@
-"""Delegation to CREDIT Studio (CONTRACTS A7.3).
+"""Delegation to CREDIT Studio (CONTRACTS "Delegation to the studio").
 
 - ``studio.json`` in ``$CREDIT_MCP_HOME`` (0600) names the running studio: ``{"url", "pid", "started"}``. The studio
   writes it while serving and removes it on exit.
 - ``StudioDelegateTransport`` is how a process that is not the studio reaches an ``inproc`` host: it POSTs each
   one-shot verb to ``/api/remote/{host}`` with the bearer token and returns the remote response unchanged. It never
   opens SSH itself. With no live studio, every call is ``needs_login`` with the ``login_hint``.
-- ``follow`` is not delegated (only the owner follows, A1.12).
+- ``follow`` is not delegated (only the owner follows, CONTRACTS "Processes and ownership").
 - ``StudioEndpoint`` is the one way any non-studio process reaches the studio's HTTP API (this transport, and
   ``core.studio.StudioClient`` for approvals, activity and the guide): ``studio.json`` + the bearer token, one client.
 """

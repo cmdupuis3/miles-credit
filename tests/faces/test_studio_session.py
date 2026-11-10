@@ -1,4 +1,4 @@
-"""S2 / CONTRACTS A7 on the HTTP side: login endpoints, /api/remote delegation, studio.json.
+"""S2 / CONTRACTS "inproc" on the HTTP side: login endpoints, /api/remote delegation, studio.json.
 
 Everything runs in one event loop through httpx2's ASGI transport (no port is bound).
 """
@@ -267,7 +267,7 @@ async def test_remote_endpoint_maps_unreachable(env, server):
 
 
 async def test_mcp_tools_show_login_hint(env):
-    """What Claude sees from a stdio credit-mcp when no studio is connected (A7.3)."""
+    """What Claude sees from a stdio credit-mcp when no studio is connected (CONTRACTS "Delegation to the studio")."""
     from mcp.client import Client
 
     from credit_mcp.faces.mcp_server import build_server

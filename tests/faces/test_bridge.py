@@ -1,4 +1,4 @@
-"""The bridge between agents and CREDIT Studio's GUI (CONTRACTS Amendment 10; credit-gui DESIGN §5.10).
+"""The bridge between agents and CREDIT Studio's GUI (CONTRACTS "Activity log and focus"; credit-gui DESIGN §5.10).
 
 The real studio app and Service over the fake HPC, plus a second, non-studio Service that reaches it over HTTP with
 the token, the way a stdio credit-mcp started by Claude does.

@@ -29,7 +29,7 @@ def test_add_host_and_hosts(tmp_path, capsys) -> None:
                       "--env", "PYTHONPATH=/abs/miles-credit"])
     cfg = yaml.safe_load((tmp_path / "config.yaml").read_text())
     assert cfg["default_host"] == "casper"
-    # A7.1: new SSH hosts default to the studio's in-process session.
+    # CONTRACTS "Transports": new SSH hosts default to the studio's in-process session.
     assert cfg["hosts"]["casper"]["ssh"] == "u123@casper.hpc.ucar.edu" and cfg["hosts"]["casper"]["transport"] == "inproc"
     assert cfg["hosts"]["laptop"] == {"transport": "local", "python": "/usr/bin/python3",
                                       "env": {"PYTHONPATH": "/abs/miles-credit"}}

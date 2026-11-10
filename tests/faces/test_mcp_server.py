@@ -188,7 +188,7 @@ async def test_plan_then_start(studio, world, hpc) -> None:
         plan = r.structured_content
         assert plan["plan_id"].startswith("plan-")
         assert "8 GPU-hours" in r.content[0].text and "Nothing has been submitted" in r.content[0].text
-        assert plan["next"] == []  # A3.2: never hint start_run
+        assert plan["next"] == []  # never hint start_run (CONTRACTS "MCP surface")
         assert plan["cli"].startswith("credit submit")
         assert not submitted(hpc)
         r = await c.call_tool("start_run", {"plan_id": plan["plan_id"]})
@@ -476,7 +476,8 @@ async def test_subscription_debounce(studio, world) -> None:
 async def test_per_run_subscription_only_while_listening(studio, world, hpc) -> None:
     async with Client(build_server(studio)) as c:
         await anyio.sleep(0.05)
-        assert world.train not in studio._consumers  # the all-runs subscription opens no follow channel (A2.3)
+        # the all-runs subscription opens no follow channel (CONTRACTS "Sync and follow")
+        assert world.train not in studio._consumers
         async with c.listen(resource_subscriptions=[f"credit://runs/{world.train}/events"]) as sub:
             await anyio.sleep(0.05)
             assert studio._consumers.get(world.train) == 1
@@ -631,7 +632,7 @@ async def test_run_results_keep_headline_epoch_metrics_only(studio, world, hpc) 
     row = next(r for r in listed["runs"] if r["run_id"] == world.train)["latest_epoch"]
     assert row == {"index": 1, "epoch": 1, "train_loss": 0.46, "valid_loss": 0.48}  # CREDIT's CSV has an index
     assert one["latest_epoch"] == row  # get_run too (trial S4); get_run_metrics has the per-variable columns
-    # The sparkline tail is the GUI's (Amendment 9).
+    # The sparkline tail is the GUI's (CONTRACTS "Run state and health").
     assert next(r for r in listed["runs"] if r["run_id"] == world.train)["epoch_tail"] is None
     assert one["epoch_tail"] is None
 
@@ -734,8 +735,8 @@ async def test_in_chat_no_is_a_decline(studio, world, hpc) -> None:
 
 
 async def test_no_form_means_no_silent_consent(studio, world, hpc) -> None:
-    """Before S4 a client without elicitation relied on the host's own tool approval (A3.2). Now nothing depends on
-    host settings: it goes to the studio's approvals."""
+    """Before S4 a client without elicitation relied on the host's own tool approval (CONTRACTS "Approvals"). Now
+    nothing depends on host settings: it goes to the studio's approvals."""
     async with Client(build_server(studio)) as c:  # no elicitation callback
         plan = await _plan(c, world)
         r = await c.call_tool("start_run", {"plan_id": plan["plan_id"]})
@@ -743,7 +744,7 @@ async def test_no_form_means_no_silent_consent(studio, world, hpc) -> None:
     assert not submitted(hpc)
 
 
-# ---- the bridge to CREDIT Studio's GUI (Amendment 10) -----------------------------------------------------------
+# ---- the bridge to CREDIT Studio's GUI (CONTRACTS "Activity log and focus") ------------------------------------------
 
 
 def _texts(res) -> str:

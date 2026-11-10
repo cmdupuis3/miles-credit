@@ -1,4 +1,4 @@
-"""``$CREDIT_MCP_HOME`` and ``config.yaml`` (CONTRACTS §6.1)."""
+"""``$CREDIT_MCP_HOME`` and ``config.yaml`` (CONTRACTS "Settings")."""
 
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ def credit_mcp_home(home: str | os.PathLike | None = None) -> Path:
 @dataclass
 class HostProfile:
     name: str
-    transport: str = "ssh"  # inproc | ssh | local (CONTRACTS A7.1)
+    transport: str = "ssh"  # inproc | ssh | local (CONTRACTS "Transports")
     ssh: str | None = None
     python: str = "python"
     env: dict[str, str] = field(default_factory=dict)
@@ -60,7 +60,7 @@ class HostProfile:
     @classmethod
     def from_dict(cls, name: str, d: dict[str, Any]) -> "HostProfile":
         d = dict(d or {})
-        # A profile written before A7 has no `transport` (or says ssh): it keeps the OpenSSH mechanism.
+        # A profile written before inproc existed has no `transport` (or says ssh): it keeps the OpenSSH mechanism.
         transport = str(d.get("transport") or ("ssh" if d.get("ssh") else "local"))
         if transport not in TRANSPORTS:
             raise ValueError(f"host {name!r}: transport must be one of {', '.join(TRANSPORTS)}, got {transport!r}")

@@ -1,4 +1,5 @@
-"""Transports: how core runs ``<python> -m credit.remote <verb>`` on a host (CONTRACTS §5.1, §6.2).
+"""Transports: how core runs ``<python> -m credit.remote <verb>`` on a host (CONTRACTS "Transports";
+remote-protocol.md "Invoking credit.remote").
 
 Two kinds of call:
 
@@ -45,7 +46,7 @@ SENTINEL = "\x1eCREDIT\x1e"
 
 
 def parse_sentinel_line(line: bytes | str) -> dict[str, Any] | None:
-    """Parse one ``\\x1eCREDIT\\x1e<json>`` line (CONTRACTS A1.11); anything else is None."""
+    """Parse one ``\\x1eCREDIT\\x1e<json>`` line, else None (remote-protocol.md "Invoking credit.remote")."""
     text = line.decode("utf-8", "replace") if isinstance(line, bytes) else line
     i = text.find(SENTINEL)
     if i < 0:
@@ -324,7 +325,7 @@ def default_control_dir() -> Path:
 
 
 class SSHTransport(_SubprocessTransport):
-    """``ssh -T`` reusing a ControlMaster, BatchMode (never prompts). CONTRACTS §6.2 as amended by A1.16:
+    """``ssh -T`` reusing a ControlMaster, BatchMode (never prompts). CONTRACTS "ssh (OpenSSH)":
 
     - ControlPath: the user's own (``controlpath`` from ``ssh -G <alias>``) when set and not ``none``, else
       ``/tmp/credit-mcp-<uid>/%C`` (dir mode 0700; macOS caps socket paths at 104 bytes).

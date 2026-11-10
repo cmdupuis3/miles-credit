@@ -1,4 +1,5 @@
-"""Core's state derivation against the fixture shared with `credit status` (CONTRACTS A5.8)."""
+"""Core's state derivation against the fixture shared with `credit status`
+(remote-protocol.md "Shared state fixture")."""
 
 from __future__ import annotations
 
@@ -77,7 +78,8 @@ def test_shared_state_case(case):
 
 
 def test_adapter_on_a_sample_case():
-    """Runs even without the fixture: the A5.8 example shape goes through the adapter."""
+    """Runs even without the fixture: the example shape of remote-protocol.md "Shared state fixture" goes through the
+    adapter."""
     case = {"name": "epochs_per_job, chain over", "kind": "train",
             "run": {"jobs": [{"index": 1, "job_key": "101"}], "epochs_total": 30, "epochs_per_job": 10,
                     "cancelled": None},

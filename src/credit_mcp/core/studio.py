@@ -1,5 +1,5 @@
 """The studio side of the bridge between agents and CREDIT Studio: approvals (S4, DESIGN §10.4), the activity log
-and focus (Amendment 10), and Claude's guide (Amendment 11).
+and focus (CONTRACTS "Activity log and focus"), and Claude's guide (CONTRACTS "Guides").
 
 ``Service`` holds exactly one of these and its public methods (``request_approval``, ``studio_context``,
 ``set_guide``, ...) delegate to it:

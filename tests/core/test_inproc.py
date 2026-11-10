@@ -1,4 +1,4 @@
-"""S2 / CONTRACTS A7: the in-process SSH session, its login state machine, and delegation to the studio.
+"""S2 / CONTRACTS "inproc": the in-process SSH session, its login state machine, and delegation to the studio.
 
 The SSH server is asyncssh over ``socket.socketpair()`` (tests/core/ssh_server.py): no TCP port, no network.
 """

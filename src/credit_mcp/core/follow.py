@@ -2,8 +2,8 @@
 
 - Membership is a desired set of run ids, changed with ``set_runs``; the channel sends ``add``/``remove`` control
   messages, and closes its stdin (the remote exits on EOF) when the set empties.
-- Every (re)open first syncs those runs (CONTRACTS A1.9), then starts from the stored cursors, so a reconnect
-  after a drop or a laptop sleep has no gaps (and dedupe on ``(run_id, file, off)`` means no duplicates).
+- Every (re)open first syncs those runs (CONTRACTS "Sync and follow"), then starts from the stored cursors, so a
+  reconnect after a drop or a laptop sleep has no gaps (and dedupe on ``(run_id, file, off)`` means no duplicates).
 - Frames are read by one task into a queue; the applier drains whatever has accumulated and applies it in one
   cache transaction, refreshing each touched run's snapshot once (coalescing).
 - No frame and no ping for ``dead_after_s`` (45 s) means the stream is dead: kill it and reconnect with backoff.
@@ -158,7 +158,7 @@ class FollowChannel:
     async def _session(self) -> str:
         """One stream lifetime. Returns 'ok' when closed because it became unused, else a reason to reconnect."""
         runs = set(self.desired)
-        # A1.9: sync before (re)opening, so cursors are current and scheduler state is fresh.
+        # CONTRACTS "Sync and follow": sync before (re)opening, so cursors are current and scheduler state is fresh.
         await self.engine.sync(self.host, run_ids=sorted(runs))
         runs = {r for r in self.desired if self.cache.run_row(r) is not None}
         if not runs:

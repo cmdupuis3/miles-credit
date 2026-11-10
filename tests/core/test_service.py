@@ -169,7 +169,7 @@ async def test_finished_runs_are_as_current_as_the_last_sync(svc, hpc):
 
 
 async def test_stored_finished_snapshots_settle_stale_job_views(svc, hpc):
-    # Trial S2: snapshots saved before A4.1 showed a finished job as PBS's stale "running".
+    # Trial S2: older snapshots showed a finished job as PBS's stale "running" (remote-protocol.md "Run state").
     rid = hpc.create_run()
     hpc.start_job(rid, 1)
     hpc.stop_training(rid, 1, "completed", 0)
@@ -184,8 +184,8 @@ async def test_stored_finished_snapshots_settle_stale_job_views(svc, hpc):
 
 
 async def test_stored_finished_snapshots_without_a_new_field_are_derived_again(svc, hpc):
-    # Amendment 9: a finished run isn't synced again, so a snapshot stored before epoch_tail existed would never
-    # get one. list_runs derives it again from the cache and stores it.
+    # CONTRACTS "Run state and health": a finished run isn't synced again, so a snapshot stored before epoch_tail
+    # existed would never get one. list_runs derives it again from the cache and stores it.
     rid = hpc.create_run()
     hpc.start_job(rid, 1)
     hpc.train_epoch(rid, 1, epoch=0, batches=2, valid_loss=0.9)

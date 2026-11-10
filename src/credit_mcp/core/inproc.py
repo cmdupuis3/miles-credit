@@ -1,4 +1,4 @@
-"""The in-process SSH session owned by CREDIT Studio (CONTRACTS A7, DESIGN §10.2).
+"""The in-process SSH session owned by CREDIT Studio (CONTRACTS "inproc", DESIGN §10.2).
 
 - ``InprocSSHTransport`` holds one ``asyncssh`` connection in memory and runs ``credit.remote`` verbs over it,
   with the same command line and sentinel framing as ``SSHTransport``. Nothing is written to disk except host keys
@@ -112,7 +112,7 @@ def key_info(key: asyncssh.SSHKey) -> dict[str, str]:
 
 
 # ---------------------------------------------------------------------------
-# Login state machine (A7.2)
+# Login state machine (CONTRACTS "Logging in to an inproc host")
 # ---------------------------------------------------------------------------
 
 
@@ -257,7 +257,7 @@ class _Client(asyncssh.SSHClient):
 
     async def kbdint_auth_requested(self) -> str | None:
         if self._kbdint_used:
-            return None  # one attempt per login id (A7.2)
+            return None  # one attempt per login id (CONTRACTS "Logging in to an inproc host")
         self._kbdint_used = True
         await self.confirm_host_key()
         return ""
@@ -463,7 +463,7 @@ class InprocSSHTransport(Transport):
         note = f" ({self._lost_note})" if self._lost_note else ""
         return TransportError("needs_login", f"No SSH session to {self.host}{note}. {self.login_hint()}.")
 
-    # ---- login (A7.2) ----------------------------------------------------------------
+    # ---- login (CONTRACTS "Logging in to an inproc host") ------------------------------------------------------------
     async def begin_login(self) -> dict[str, Any]:
         for s in list(self._logins.values()):
             s.cancel("Superseded by a new login.")

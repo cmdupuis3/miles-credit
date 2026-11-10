@@ -70,7 +70,8 @@ def test_bearer_ok(client: TestClient, service, world) -> None:
     assert r.status_code == 200
     assert {x["run_id"] for x in r.json()} == {world.train, world.rollout}
     train = next(x for x in r.json() if x["run_id"] == world.train)
-    assert train["epoch_tail"]["values"] == [0.5, 0.48]  # the GUI's sparklines (Amendment 9); MCP drops it
+    # the GUI's sparklines (CONTRACTS "Run state and health"); MCP drops it
+    assert train["epoch_tail"]["values"] == [0.5, 0.48]
 
 
 def test_login_sets_cookie_and_redirects(app, client: TestClient) -> None:
