@@ -7,22 +7,10 @@ import type { Plan, RunSnapshot } from '../../api/types.gen';
 import { PlanView } from '../../components/PlanView';
 import { SubmitConfirm } from '../../components/SubmitConfirm';
 import { Cli, Dialog, ErrorNote, Spinner, toast } from '../../components/ui';
-import { shq, toNum } from '../../lib/format';
 import { loadRuns, putRun } from '../../state/store';
 
-/** Epochs a resume still has to run, and a chain that covers them. */
-function remaining(run: RunSnapshot): { epochs: number | null; chain: number | null } {
-  const total = run.epochs_total;
-  const per = run.epochs_per_job;
-  const done = toNum(run.latest_epoch?.epoch);
-  if (!total || done === null) return { epochs: null, chain: null };
-  const left = Math.max(0, total - (done + 1));
-  return { epochs: left, chain: per ? Math.max(1, Math.ceil(left / per)) : null };
-}
-
 export function ResumeDialog({ run, onClose }: { run: RunSnapshot; onClose: () => void }) {
-  const left = remaining(run);
-  const [chain, setChain] = useState(String(left.chain ?? ''));
+  const [chain, setChain] = useState(String(run.chain_left ?? ''));
   const [walltime, setWalltime] = useState(String(run.target?.walltime ?? ''));
   const [plan, setPlan] = useState<Plan | null>(null);
   const [planning, setPlanning] = useState(false);
@@ -61,7 +49,7 @@ export function ResumeDialog({ run, onClose }: { run: RunSnapshot; onClose: () =
       }>
       <p>A resume is a new run that continues <code>{run.run_id}</code> from its last checkpoint
         {ckpt !== null && ckpt !== undefined ? ` (after epoch ${ckpt + 1})` : ''}
-        {left.epochs !== null ? `, with ${left.epochs} epochs to go` : ''}. The plan below comes from HPC: the exact
+        {run.epochs_left !== null ? `, with ${run.epochs_left} epochs to go` : ''}. The plan below comes from HPC: the exact
         scripts <code>submit</code> will use. Nothing is submitted until you confirm.</p>
       <div class="fgroup">
         <div class="field">
@@ -101,9 +89,6 @@ export function CancelDialog({ run, onClose }: { run: RunSnapshot; onClose: () =
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const affected = scope === 'all' ? live : live.filter((j) => j.state !== 'running');
-  const scheduler = String(run.target?.scheduler ?? 'pbs');
-  const ids = affected.map((j) => shq(j.job_id)).join(' ');
-  const cli = !ids ? null : scheduler === 'slurm' ? `scancel ${ids}` : scheduler === 'local' ? null : `qdel ${ids}`;
   return (
     <Dialog title={`Cancel ${run.name}?`} onClose={onClose}
       footer={
@@ -143,7 +128,7 @@ export function CancelDialog({ run, onClose }: { run: RunSnapshot; onClose: () =
         </div>
       ) : null}
       <ErrorNote error={error} />
-      <Cli cmd={cli} />
+      <Cli cmd={scope === 'all' ? run.cli_actions.cancel : run.cli_actions.cancel_pending} />
     </Dialog>
   );
 }

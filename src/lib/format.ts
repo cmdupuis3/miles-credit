@@ -113,18 +113,6 @@ export function dateTime(v: string | number | null | undefined): string {
     hour12: false });
 }
 
-/** Scheduler walltime "07:12:33" (or "1-02:03:04") → seconds. */
-export function parseHms(v: string | null | undefined): number | null {
-  if (!v) return null;
-  const m = /^(?:(\d+)[-:](?=\d+:\d+:\d+))?(\d+):(\d+)(?::(\d+))?$/.exec(v.trim());
-  if (!m) return null;
-  const [, d, a, b, c] = m;
-  const days = d ? Number(d) : 0;
-  return c !== undefined
-    ? days * 86400 + Number(a) * 3600 + Number(b) * 60 + Number(c)
-    : days * 86400 + Number(a) * 60 + Number(b);
-}
-
 /** Seconds → "07:12". */
 export function hm(seconds: number | null): string {
   if (seconds === null) return '—';

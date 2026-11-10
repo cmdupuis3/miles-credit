@@ -9,8 +9,9 @@ function run(p: Partial<RunSnapshot>): RunSnapshot {
     run_id: 'train-1', host: 'casper', name: 'exp', kind: 'train', state: 'running', detail: '', health: ['ok'],
     health_notes: [], created: '2026-11-04T10:00:00Z', created_by: 'cli', config: '/s/exp/config.yml',
     save_loc: '/s/exp', run_dir: '/s/exp/.credit/runs/train-1', target: {}, epochs_total: 10, epochs_per_job: 5,
-    jobs: [], progress: null, latest_epoch: null, epoch_tail: null, best: null, last_checkpoint: null,
-    stop_reason: null, error: null, parent_run_id: null, as_of: '2026-11-04T12:00:00Z', stale: false, cli: null,
+    epochs_left: null, chain_left: null, jobs: [], progress: null, latest_epoch: null, epoch_tail: null, best: null,
+    last_checkpoint: null, stop_reason: null, error: null, parent_run_id: null, as_of: '2026-11-04T12:00:00Z',
+    stale: false, cli: null, cli_actions: { resume: null, cancel: null, cancel_pending: null, rollout: null },
     ...p,
   };
 }

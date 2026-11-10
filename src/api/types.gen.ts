@@ -99,6 +99,8 @@ export interface CancelResult {
   run_id: string;
   cancelled: string[];
   errors: Record<string, string>;
+  /** The scheduler command that cancels the same jobs. */
+  cli: string | null;
 }
 
 export interface CheckResult {
@@ -116,6 +118,18 @@ export interface Checkpoint {
   epoch: number | null;
   kind: string | null;
   at: string | null;
+}
+
+/** Terminal equivalents of the run's actions, shell-quoted; null when the action doesn't apply. */
+export interface CliActions {
+  /** Resume a train run from its last checkpoint, `chain_left` jobs. */
+  resume: string | null;
+  /** Cancel every live (queued, held, running) job: qdel/scancel/kill. */
+  cancel: string | null;
+  /** Cancel only the live jobs that are not running yet. */
+  cancel_pending: string | null;
+  /** Submit a rollout with a train run's config. */
+  rollout: string | null;
 }
 
 export interface ConfigText {
@@ -265,7 +279,15 @@ export interface JobView {
   ended_at: string | null;
   walltime_used: string | null;
   walltime_limit: string | null;
+  /** `walltime_used` in seconds. */
+  walltime_used_s: Float | null;
+  /** `walltime_limit` in seconds. */
+  walltime_limit_s: Float | null;
   comment: string | null;
+  /** Why the job ended badly or never ran, e.g. "exit code 1", "walltime exceeded (TERM)", "killed by signal KILL", "afterok dependency failed", "ended without an exit marker (node failure or kill -9?)". Null while it is queued, held or running, and when it exited 0 or was cancelled. */
+  end_cause: string | null;
+  /** The job ended because it ran out of walltime. */
+  walltime_exceeded: boolean;
 }
 
 export interface Listing {
@@ -432,6 +454,10 @@ export interface RunSnapshot {
   target: Record<string, unknown>;
   epochs_total: number | null;
   epochs_per_job: number | null;
+  /** epochs_total minus the epochs done (per latest_epoch). */
+  epochs_left: number | null;
+  /** Jobs a resume needs for epochs_left (at least 1). */
+  chain_left: number | null;
   jobs: JobView[];
   progress: Progress | null;
   /** Most recent training_log.csv row. */
@@ -449,6 +475,7 @@ export interface RunSnapshot {
   stale: boolean;
   /** Equivalent credit CLI command. */
   cli: string | null;
+  cli_actions: CliActions;
 }
 
 export interface StudioContext {

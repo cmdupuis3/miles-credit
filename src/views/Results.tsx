@@ -20,7 +20,6 @@ export function Results({ x }: { x: Experiment; run: RunSnapshot }) {
     api.outputs(latest.run_id).then(setOut, setError);
   }, [latest?.run_id]);
   const config = x.config ?? 'config.yml';
-  const cluster = String(latest?.target?.cluster ?? x.focus.target?.cluster ?? x.host);
   const forecasts = out?.files.filter((f) => f.path.endsWith('.nc')) ?? [];
   return (
     <>
@@ -33,7 +32,7 @@ export function Results({ x }: { x: Experiment; run: RunSnapshot }) {
             <div class="acts">
               <button type="button" class="btn primary"
                 onClick={() => navigate({ view: 'exp', key: x.key, tab: 'launch' })}>Set up rollout</button>
-              <Cli cmd={`credit submit --cluster ${shq(cluster)} -c ${shq(config)} --mode rollout`} />
+              <Cli cmd={x.train?.cli_actions.rollout} />
             </div>
           </div>
         </div>

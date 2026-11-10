@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Approval, RunSnapshot } from '../api/types.gen';
 import { budgetLine, confirmAmount, isPerPlanRefusal } from './budget';
 import { editablePath, groupExperiments, runLabel, stages, toneOf } from './experiments';
-import { ago, duration, parseHms, sig, shq, toNum, utcTime } from './format';
+import { ago, duration, sig, shq, toNum, utcTime } from './format';
 import { admitAppend, dropOverlap, splitUnfinished } from './logs';
 import { lossTail, mergeRows, parseVarColumn, perVarColumns, rowsOf, validTwins } from './metrics';
 import { href, parseHash } from './router';
@@ -12,16 +12,18 @@ function run(p: Partial<RunSnapshot>): RunSnapshot {
     run_id: 'train-1', host: 'casper', name: 'exp', kind: 'train', state: 'running', detail: '', health: ['ok'],
     health_notes: [], created: '2026-11-04T10:00:00Z', created_by: 'cli', config: '/s/exp/config.yml',
     save_loc: '/s/exp', run_dir: '/s/exp/.credit/runs/train-1', target: { cluster: 'casper' }, epochs_total: 10,
-    epochs_per_job: 5, jobs: [], progress: null, latest_epoch: null, epoch_tail: null, best: null,
+    epochs_per_job: 5, epochs_left: null, chain_left: null, jobs: [], progress: null, latest_epoch: null, epoch_tail: null, best: null,
     last_checkpoint: null,
     stop_reason: null, error: null, parent_run_id: null, as_of: '2026-11-04T12:00:00Z', stale: false, cli: null,
+    cli_actions: { resume: null, cancel: null, cancel_pending: null, rollout: null },
     ...p,
   };
 }
 
 const started = [{ index: 1, job_id: '1.pbs', job_key: '1', state: 'running' as const, raw_state: 'R',
   exit_status: null, signal: null, exec_host: 'c1', estimated_start: null, started_at: '2026-11-04T10:05:00Z',
-  ended_at: null, walltime_used: '01:00:00', walltime_limit: '12:00:00', comment: null }];
+  ended_at: null, walltime_used: '01:00:00', walltime_limit: '12:00:00', walltime_used_s: 3600,
+  walltime_limit_s: 43200, comment: null, end_cause: null, walltime_exceeded: false }];
 
 describe('format', () => {
   it('reads API floats, including NaN sent as a string', () => {
@@ -46,12 +48,6 @@ describe('format', () => {
     expect(duration(6720)).toBe('1 h 52 min');
     expect(duration(4.7 * 86400)).toBe('4.7 days');
     expect(ago(Date.now() - 12_000)).toBe('12 s ago');
-  });
-  it('parses scheduler walltimes', () => {
-    expect(parseHms('07:12:33')).toBe(7 * 3600 + 12 * 60 + 33);
-    expect(parseHms('12:30')).toBe(12 * 60 + 30);
-    expect(parseHms('1-02:00:00')).toBe(86400 + 7200);
-    expect(parseHms('bogus')).toBeNull();
   });
   it('shows UTC times with the date when not today', () => {
     const now = Date.parse('2026-11-04T09:00:00Z');

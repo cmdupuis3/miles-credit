@@ -8,7 +8,7 @@ import { ConnectDialog } from '../components/ConnectDialog';
 import { Cli, ErrorNote, StaleBadge } from '../components/ui';
 import type { Experiment } from '../lib/experiments';
 import {
-  ago, clockTime, duration, hm, parseHms, parseTime, pct, shq, sig, toNum, utcTime,
+  ago, clockTime, duration, hm, parseTime, pct, sig, toNum, utcTime,
 } from '../lib/format';
 import type { VarColumn } from '../lib/metrics';
 import { navigate } from '../lib/router';
@@ -21,22 +21,6 @@ import { LossPanel, type ChartMode } from './monitor/LossPanel';
 import { VarPanel } from './monitor/VarPanel';
 
 const LIVE_STATES = ['running', 'queued', 'planned', 'unknown'];
-
-function clusterOf(run: RunSnapshot): string {
-  return String(run.target?.cluster ?? run.host);
-}
-
-function resumeCli(run: RunSnapshot, chain: number | null): string {
-  const cfg = run.run_dir ? `${run.run_dir}/config.yml` : run.config ?? 'config.yml';
-  return `credit submit --cluster ${shq(clusterOf(run))} -c ${shq(cfg)} --reload` + (chain ? ` --chain ${chain}` : '');
-}
-
-function cancelCli(run: RunSnapshot): string | null {
-  const ids = run.jobs.filter((j) => ['queued', 'held', 'running', 'unknown'].includes(j.state)).map((j) => shq(j.job_id));
-  if (!ids.length) return null;
-  const s = String(run.target?.scheduler ?? 'pbs');
-  return s === 'slurm' ? `scancel ${ids.join(' ')}` : s === 'local' ? null : `qdel ${ids.join(' ')}`;
-}
 
 function cap(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
@@ -70,9 +54,6 @@ function Banner({ run, x }: { run: RunSnapshot; x: Experiment }) {
   }, [run.run_id, run.state]);
 
   const per = run.epochs_per_job;
-  const done = toNum(run.latest_epoch?.epoch);
-  const left = run.epochs_total && done !== null ? Math.max(0, run.epochs_total - (done + 1)) : null;
-  const chain = left !== null && per ? Math.max(1, Math.ceil(left / per)) : null;
   const ckpt = run.last_checkpoint?.epoch ?? null;
   const train = run.kind === 'train';
   const dialogs = (
@@ -104,7 +85,7 @@ function Banner({ run, x }: { run: RunSnapshot; x: Experiment }) {
       <div class="banner info" role="status">
         <div class="bx">
           <span class="lead">{q ? `Job ${q.index} of ${run.jobs.length} is waiting in the ${String(run.target?.queue ??
-            clusterOf(run))} queue` : run.detail}
+            run.target?.cluster ?? run.host)} queue` : run.detail}
             {q?.estimated_start ? ` · est. start ${utcTime(q.estimated_start, now.value)}` : ''}
             {held.length ? ` · ${range(held)} held (afterok)` : ''}</span>
           {q?.comment ? <span class="detail muted">Scheduler: {q.comment}</span> : null}
@@ -112,7 +93,7 @@ function Banner({ run, x }: { run: RunSnapshot; x: Experiment }) {
             <button type="button" class="btn" onClick={() => navigate({ view: 'exp', key: x.key, tab: 'launch' })}>
               Change resources</button>
             <button type="button" class="btn" data-guide="button:cancel" onClick={() => setDialog('cancel')}>Cancel chain…</button>
-            <Cli cmd={cancelCli(run)} />
+            <Cli cmd={run.cli_actions.cancel} />
           </div>
         </div>
         {dialogs}
@@ -164,7 +145,7 @@ function Banner({ run, x }: { run: RunSnapshot; x: Experiment }) {
               <button type="button" class="btn" aria-expanded={why} onClick={() => setWhy(!why)}>
                 {why ? 'Hide details' : 'Why?'}</button>
             ) : null}
-            {train ? <Cli cmd={resumeCli(run, chain)} /> : null}
+            <Cli cmd={run.cli_actions.resume} />
           </div>
         </div>
         {dialogs}
@@ -188,7 +169,7 @@ function Banner({ run, x }: { run: RunSnapshot; x: Experiment }) {
               <button type="button" class="btn primary"
                 onClick={() => navigate({ view: 'exp', key: x.key, tab: 'results' })}>Results</button>
             )}
-            {train && run.config ? <Cli cmd={`credit submit --cluster ${shq(clusterOf(run))} -c ${shq(run.config)} --mode rollout`} /> : null}
+            <Cli cmd={run.cli_actions.rollout} />
           </div>
         </div>
       </div>
@@ -248,8 +229,8 @@ function Kpis({ run, rows, live }: { run: RunSnapshot; rows: Record<string, unkn
   const pvl = toNum(prev?.valid_loss);
   const change = vl !== null && pvl ? (100 * (vl - pvl)) / pvl : null;
   const job = currentJob(run);
-  const used = parseHms(job?.walltime_used);
-  const limit = parseHms(job?.walltime_limit);
+  const used = toNum(job?.walltime_used_s);
+  const limit = toNum(job?.walltime_limit_s);
   const running = run.state === 'running';
   const b = live?.batch ?? null;
   const bs = live?.batches ?? null;
@@ -297,8 +278,8 @@ function Kpis({ run, rows, live }: { run: RunSnapshot; rows: Record<string, unkn
 /** Cards for preprocess and rollout runs, which have no epochs. */
 function RunCards({ run, live }: { run: RunSnapshot; live: LiveProgress | null }) {
   const job = currentJob(run);
-  const used = parseHms(job?.walltime_used);
-  const limit = parseHms(job?.walltime_limit);
+  const used = toNum(job?.walltime_used_s);
+  const limit = toNum(job?.walltime_limit_s);
   const started = parseTime(job?.started_at ?? null);
   return (
     <div class="kpis">
@@ -321,17 +302,16 @@ function RunCards({ run, live }: { run: RunSnapshot; live: LiveProgress | null }
 // Job chain
 // ---------------------------------------------------------------------------
 
-function jobTile(j: JobView, run: RunSnapshot, earlierFailed: boolean): { cls: string; text: string } {
+function jobTile(j: JobView, earlierFailed: boolean): { cls: string; text: string } {
   switch (j.state) {
     case 'running':
-      return { cls: 'run', text: `running ${hm(parseHms(j.walltime_used))}` };
+      return { cls: 'run', text: `running ${hm(toNum(j.walltime_used_s))}` };
     case 'queued':
       return { cls: 'queue', text: j.estimated_start ? `queued · ${utcTime(j.estimated_start)}` : 'queued' };
     case 'held':
       return { cls: 'held', text: 'held · afterok' };
     case 'finished': {
-      const wall = /walltime/i.test(j.comment ?? '') || (run.stop_reason === 'walltime' && j.exit_status === 271);
-      if (wall) return { cls: 'fail', text: 'walltime' };
+      if (j.walltime_exceeded) return { cls: 'fail', text: 'walltime' };
       if (j.signal) return { cls: 'fail', text: `signal ${j.signal}` };
       if (j.exit_status === 0) return { cls: 'done', text: 'exit 0' };
       return { cls: 'fail', text: j.exit_status !== null ? `exit ${j.exit_status}` : 'finished' };
@@ -359,7 +339,7 @@ function JobChain({ run }: { run: RunSnapshot }) {
       <div class="chain-wrap">
         <ol class="chain" style={{ minWidth: `${Math.min(n, 12) * 86}px`, listStyle: 'none', margin: 0, padding: 0 }}>
           {run.jobs.map((j) => {
-            const t = jobTile(j, run, failed);
+            const t = jobTile(j, failed);
             if (t.cls === 'fail') failed = true;
             return (
               <li key={j.job_id} class={`job ${t.cls}${cur?.job_id === j.job_id ? ' cur' : ''}`}
