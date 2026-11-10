@@ -47,7 +47,7 @@ async def test_reject_and_expire(studio, hpc):
     assert not [v for v, _ in hpc.calls if v == "submit"]
     plan2 = await _plan(studio, hpc)
     c = await studio.request_approval("start_run", {"plan_id": plan2.plan_id})
-    studio._approvals[c["approval_id"]]["expires_at"] = 0
+    studio.studio_side.approvals[c["approval_id"]]["expires_at"] = 0
     assert (await studio.get_approval(c["approval_id"]))["state"] == "expired"
     with pytest.raises(ServiceError):
         await studio.decide_approval(c["approval_id"], True)
@@ -108,7 +108,7 @@ async def test_requests_are_checked_and_merged(studio, hpc):
     assert e.value.code == "bad_request"
     a = await studio.request_approval("start_run", {"plan_id": plan.plan_id})
     b = await studio.request_approval("start_run", {"plan_id": plan.plan_id})  # a retried tool call
-    assert a["approval_id"] == b["approval_id"] and len(studio._approvals) == 1
+    assert a["approval_id"] == b["approval_id"] and len(studio.studio_side.approvals) == 1
 
 
 async def test_a_plan_changed_after_it_was_shown_is_not_submitted(studio, hpc):

@@ -31,17 +31,13 @@ import logging
 import os
 import hashlib
 import re
-import secrets
 import time
 from collections.abc import AsyncIterator
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
 from ..models import (
-    GUIDE_FIXED_TARGETS,
-    GUIDE_MAX_STEPS,
-    ActivityEntry,
     ActivityPage,
     CancelResult,
     CheckResult,
@@ -55,7 +51,6 @@ from ..models import (
     FileEntry,
     Finding,
     GuideState,
-    GuideStep,
     GuideStepIn,
     HostInfo,
     Listing,
@@ -69,7 +64,6 @@ from ..models import (
     RunKind,
     RunSnapshot,
     StudioContext,
-    StudioFocus,
     SyncReport,
     WaitResult,
 )
@@ -82,11 +76,11 @@ from .experiments import group_experiments
 from .follow import FollowChannel
 from .health import FINAL_STATES, cancel_cli, settle_job_views
 from .planner import Planner
-from .delegate import StudioDelegateTransport, read_studio_info
-from .delegate import _default_client as _default_studio_client
+from .delegate import StudioDelegateTransport, StudioEndpoint, read_studio_info
 from .inproc import InprocSSHTransport, InprocTransport
 from .remote import RemoteClient, transport_error_to_service
 from .settings import HostProfile, Settings, load_settings
+from .studio import StudioClient, StudioState
 from .sync import Sites, SyncEngine
 from .timeutil import Clock, iso, parse_ts, utcnow
 from .transport import Transport, TransportError, make_transport
@@ -105,24 +99,7 @@ MAX_REMOTE_TIMEOUT_S = 4 * 3600.0
 WAIT_SYNC_EVERY_S = 60.0
 DEFAULT_HISTORY_FIELDS = ["loss.mean", "loss_epoch", "lr", "grad_norm"]
 ALL = "*"
-APPROVAL_TTL_S = 3600.0
-GUI_OPEN_S = 75.0  # a visible focus report this recent means the studio is open in a browser
-SHOW_TABS = ("monitor", "config", "launch", "results", "files")
-SEEN_KEY = "activity.seen"
-GUIDE_TARGET = re.compile(r"^(experiment|tab:(monitor|config|launch|results|files)|field:[A-Za-z0-9_.\\\[\]-]{1,200}"
-                          r"|approval:appr-[0-9a-f]{6,32}|button:connect:[A-Za-z0-9_.-]{1,64})$")  # fmt: skip
 PROGRESS_EVERY_S = 5.0
-# What each approvable action may be asked with. Never `confirm_gpu_hours`: only the person types that, in the studio.
-APPROVAL_ARGS = {
-    "start_run": ("plan_id", "created_by"),
-    "cancel_run": ("run_id", "scope"),
-    "adopt_run": ("save_loc", "config", "kind", "name", "job_ids", "scheduler", "host"),
-    "edit_config": ("path", "ops", "write", "if_sha256", "check", "host"),
-    "create_config": ("path", "state", "write", "host"),
-    "copy_template": ("name", "dest", "check", "host"),
-    "convert_config": ("path", "output", "answers", "host"),
-}
-
 
 class Service:
     def __init__(
@@ -145,13 +122,10 @@ class Service:
         self.clock: Clock = clock or utcnow
         self.auto_sync = auto_sync
         self._force_owner = owner
-        self.studio = studio
         self.studio_url: str | None = None
         self._studio_client_factory = studio_client_factory
-        self._approvals: dict[str, dict[str, Any]] = {}  # S4: only ever filled in the studio process
-        self._focus: dict[str, Any] | None = None  # the studio's browser tab, now (Amendment 10)
-        self._focus_at = 0.0
-        self._guide = GuideState()  # Claude's guide in the GUI (Amendment 11)
+        self.studio_side: StudioState | StudioClient = StudioClient(StudioEndpoint(self.home, studio_client_factory))
+        self.studio = studio
         self.transports: dict[str, Transport] = {}
         for name, prof in self.settings.hosts.items():
             if prof.transport == "inproc":
@@ -294,6 +268,18 @@ class Service:
         """Mark this process as CREDIT Studio (called by the studio app before ``start``)."""
         self.studio = True
         self.studio_url = url
+
+    @property
+    def studio(self) -> bool:
+        """This process is CREDIT Studio: it holds the bridge state (``StudioState``) instead of asking for it."""
+        return isinstance(self.studio_side, StudioState)
+
+    @studio.setter
+    def studio(self, on: bool) -> None:
+        if on and not self.studio:
+            self.studio_side = StudioState(self)
+        elif not on and self.studio:
+            self.studio_side = StudioClient(StudioEndpoint(self.home, self._studio_client_factory))
 
     def _inproc_hosts(self) -> list[str]:
         return [h for h, t in self.transports.items() if isinstance(t, InprocTransport)]
@@ -959,9 +945,9 @@ class Service:
     # =====================================================================
     # approvals (S4, DESIGN §10.4): actions a person approves in CREDIT Studio
     # =====================================================================
-    # Pending approvals live only in the studio process's memory: nothing on disk (where any same-user process could
-    # write) can create or alter one. Other processes ask the studio over HTTP, and the studio builds what the
-    # person sees from its own data.
+    # Pending approvals, the activity log, the focus and the guide live in ``self.studio_side`` (core/studio.py): the
+    # studio's own ``StudioState`` there, a ``StudioClient`` asking it over HTTP everywhere else. What needs this
+    # service (the host, the summary the person sees, the approved action) stays here.
     def approval_host(self, action: str, args: dict[str, Any]) -> str:
         """The host an approvable action would act on."""
         if action not in APPROVAL_ACTIONS:
@@ -981,7 +967,7 @@ class Service:
         prof = self.settings.hosts.get(h)
         return prof.transport if prof else str(getattr(self.transports[h], "kind", "ssh"))
 
-    async def _approval_summary(self, action: str, args: dict[str, Any], h: str) -> dict[str, Any]:
+    async def approval_summary(self, action: str, args: dict[str, Any], h: str) -> dict[str, Any]:
         """What the person sees, built here from the plan, the files and the run (never from the model's words).
         ``pin`` is what must still hold when they approve."""
         if action == "start_run":
@@ -1024,92 +1010,20 @@ class Service:
     async def request_approval(self, action: str, args: dict[str, Any], requested_by: str = "mcp") -> dict[str, Any]:
         """Queue an action for a person to approve in CREDIT Studio. Returns the pending approval: ``{approval_id,
         action, host, args, summary, state: pending, created_at, expires_at, ...}``."""
-        if not self.studio:
-            return await self._studio_api("POST", "/api/approvals",
-                                          {"action": action, "args": args, "requested_by": requested_by})
-        if action not in APPROVAL_ACTIONS:
-            raise ServiceError("bad_request", f"{action!r} is not an approvable action")
-        args = _jsonable(args)
-        extra = set(args) - set(APPROVAL_ARGS[action])
-        if extra:
-            raise ServiceError("bad_request", f"unexpected arguments for {action}: {', '.join(sorted(extra))}")
-        for a in self._approvals.values():  # a retried tool call joins the pending approval
-            if (a["state"] == "pending" and a["action"] == action and a["args"] == args
-                    and time.time() < a["expires_at"]):  # fmt: skip
-                return self._approval_view(a)
-        h = self.approval_host(action, args)
-        summary = await self._approval_summary(action, args, h)
-        now = time.time()
-        expires = now + APPROVAL_TTL_S
-        if action == "start_run":
-            expires = min(expires, float((self.cache_().get_plan(args["plan_id"]) or {}).get("expires_at") or expires))
-        a = {"approval_id": "appr-" + secrets.token_hex(6), "action": action, "host": h, "args": args,
-             "summary": summary, "state": "pending", "requested_by": requested_by, "created_at": now,
-             "expires_at": expires, "decided_at": None, "decided_by": None, "result": None, "error": None}  # fmt: skip
-        self._approvals = {k: v for k, v in self._approvals.items() if v["created_at"] > now - 86400}
-        self._approvals[a["approval_id"]] = a
-        self.engine_().emit(None, h, "approval.requested", {"approval_id": a["approval_id"], "action": action,
-                                                             "title": summary.get("title")})  # fmt: skip
-        return self._approval_view(a)
-
-    def _approval_view(self, a: dict[str, Any]) -> dict[str, Any]:
-        out = {k: v for k, v in a.items() if k != "summary"}
-        out["summary"] = {k: v for k, v in (a.get("summary") or {}).items() if k != "pin"}
-        if out["state"] == "pending" and time.time() >= a["expires_at"]:
-            out["state"] = "expired"
-        out["approve_url"] = (self.studio_url.rstrip("/") + "/#approvals") if self.studio_url else None
-        return out
+        return await self.studio_side.request_approval(action, args, requested_by)
 
     async def get_approval(self, approval_id: str) -> dict[str, Any]:
         """``state``: pending | running | done | failed | rejected | expired; ``result`` / ``error`` when finished.
         Approvals live in the studio's memory; other processes ask it over HTTP."""
-        if not self.studio:
-            return await self._studio_api("GET", f"/api/approvals/{approval_id}")
-        a = self._approvals.get(approval_id)
-        if a is None:
-            raise ServiceError("not_found", f"Unknown approval {approval_id!r} (pending approvals end with the studio)")
-        return self._approval_view(a)
+        return await self.studio_side.get_approval(approval_id)
 
     async def list_approvals(self, states: list[str] | None = None) -> list[dict[str, Any]]:
-        if not self.studio:
-            return await self._studio_api("GET", "/api/approvals" + (f"?states={','.join(states)}" if states else ""))
-        rows = [self._approval_view(a) for a in sorted(self._approvals.values(), key=lambda a: -a["created_at"])]
-        return [a for a in rows if not states or a["state"] in states]
+        return await self.studio_side.list_approvals(states)
 
     async def decide_approval(self, approval_id: str, approve: bool, confirm_gpu_hours: float | None = None,
                               decided_by: str = "studio") -> dict[str, Any]:  # fmt: skip
         """Approve (and run) or reject a pending approval. Only CREDIT Studio's browser session calls this."""
-        if not self.studio:
-            raise ServiceError("approval_required", "Only CREDIT Studio's browser tab can approve.")
-        a = self._approvals.get(approval_id)
-        if a is None:
-            raise ServiceError("not_found", f"Unknown approval {approval_id!r}")
-        state = self._approval_view(a)["state"]
-        if state != "pending" or a["action"] not in APPROVAL_ACTIONS:
-            raise ServiceError("conflict", f"Approval {approval_id} is {state}, not pending.")
-        a.update(state="running" if approve else "rejected", decided_at=time.time(), decided_by=decided_by)
-        self.engine_().emit(None, a["host"], "approval.decided", {"approval_id": approval_id, "approved": approve})
-        if not approve:
-            return self._approval_view(a)
-        kwargs = dict(a["args"])
-        pin = (a.get("summary") or {}).get("pin") or {}
-        if a["action"] == "start_run":
-            kwargs["pinned"] = pin
-            if confirm_gpu_hours is not None:
-                kwargs["confirm_gpu_hours"] = confirm_gpu_hours
-        elif a["action"] == "edit_config" and pin.get("if_sha256"):
-            kwargs["if_sha256"] = pin["if_sha256"]
-        try:
-            res = await getattr(self, a["action"])(**kwargs)
-        except ServiceError as e:
-            err = {"code": e.code, "message": e.message, "fix": e.fix, "data": _jsonable(e.data)}
-            per_plan = e.code == "over_budget" and e.data.get("kind") == "per_plan"
-            # Only the per-plan limit takes a typed confirmation; the person can try again with it.
-            a.update(state="pending" if per_plan and confirm_gpu_hours is None else "failed", error=err)
-        else:
-            a.update(state="done", result=_jsonable(res), error=None)
-        self.engine_().emit(None, a["host"], "approval.finished", {"approval_id": approval_id})
-        return self._approval_view(a)
+        return await self.studio_side.decide_approval(approval_id, approve, confirm_gpu_hours, decided_by)
 
     async def wait_approval(self, approval_id: str, timeout_s: float = 240,
                             progress: ProgressCallback | None = None) -> dict[str, Any]:  # fmt: skip
@@ -1128,185 +1042,45 @@ class Service:
             await asyncio.sleep(min(1.0 if not self.studio else 0.25, max(0.01, timeout_s - elapsed)))
 
     # ---- the bridge between agents and CREDIT Studio (Amendment 10) ---------------------------------------
-    def _unseen(self) -> dict[str, Any]:
-        seen = int(self.cache_().kv_get(SEEN_KEY, 0) or 0)
-        rows = self.cache_().activity_after(seen, actor="user")
-        last = rows[-1] if rows else None
-        return {"unseen": len(rows), "latest_user": last["id"] if last else seen,
-                "latest_text": last["text"] if last else None}  # fmt: skip
-
     async def record_activity(self, actor: Literal["user", "agent"], kind: str, text: str, *, key: str | None = None,
                               run_id: str | None = None, save_loc: str | None = None, path: str | None = None,
                               host: str | None = None, data: dict[str, Any] | None = None) -> dict[str, Any]:
         """Add to the studio's activity log. Returns ``{id, unseen, latest_user, latest_text}``: the user entries an
         agent hasn't read. Outside the studio it asks the studio over HTTP (as an agent) and never raises."""
-        refs = {"run_id": run_id, "save_loc": save_loc, "path": path, "host": host}
-        if not self.studio:
-            body = {"kind": kind, "text": text, "key": key, "data": data or {}, **refs}
-            try:  # the studio decides the actor from our token: always "agent"
-                return dict(await self._studio_api("POST", "/api/activity", body, timeout_s=3))
-            except ServiceError:
-                return {"id": None, "unseen": 0, "latest_user": 0, "latest_text": None}
-        seen = int(self.cache_().kv_get(SEEN_KEY, 0) or 0)
-        key = key or f"{kind}:{run_id or save_loc or path or host or ''}"
-        new_id = self.cache_().add_activity(actor, kind, key, text, refs, _jsonable(data or {}), time.time(),
-                                            no_coalesce_upto=seen if actor == "user" else 0)  # fmt: skip
-        return {"id": new_id, **self._unseen()}
+        return await self.studio_side.record_activity(actor, kind, text, key=key, run_id=run_id, save_loc=save_loc,
+                                                      path=path, host=host, data=data)  # fmt: skip
 
     async def list_activity(self, limit: int = 200, before: int | None = None) -> ActivityPage:
-        if not self.studio:
-            q = f"?limit={int(limit)}" + (f"&before={int(before)}" if before is not None else "")
-            return ActivityPage.model_validate(await self._studio_api("GET", "/api/activity" + q))
-        rows = self.cache_().activity_page(max(1, min(int(limit), 500)), before)
-        return ActivityPage(entries=[_entry(r) for r in rows],
-                            seen_up_to=int(self.cache_().kv_get(SEEN_KEY, 0) or 0))  # fmt: skip
+        return await self.studio_side.list_activity(limit, before)
 
     async def set_focus(self, focus: dict[str, Any]) -> None:
         """What the studio's browser tab shows now. Only the studio's browser session calls this."""
-        if not self.studio:
-            raise ServiceError("unsupported", "Only CREDIT Studio's browser tab reports what it shows.")
-        self._focus = StudioFocus.model_validate({**focus, "updated_at": self.clock()}).model_dump(mode="json")
-        self._focus_at = time.time()
-
-    def _gui_open(self) -> bool:
-        return bool(self._focus and self._focus.get("visible") and time.time() - self._focus_at <= GUI_OPEN_S)
+        await self.studio_side.set_focus(focus)
 
     async def studio_context(self, mark_seen: bool = True, limit: int = 30) -> StudioContext:
         """The focus and the user's entries since an agent last looked; ``mark_seen`` moves the seen cursor."""
-        if not self.studio:
-            try:
-                q = f"?mark_seen={'1' if mark_seen else '0'}&limit={int(limit)}"
-                return StudioContext.model_validate(await self._studio_api("GET", "/api/studio/context" + q))
-            except ServiceError as e:
-                if e.code != "needs_studio":
-                    raise
-                return StudioContext(studio=False, gui_open=False)
-        seen = int(self.cache_().kv_get(SEEN_KEY, 0) or 0)
-        rows = self.cache_().activity_after(seen, actor="user")
-        shown = rows[-max(1, int(limit)):] if rows else []
-        if mark_seen and rows:
-            seen = int(rows[-1]["id"])
-            self.cache_().kv_set(SEEN_KEY, seen)
-        focus = StudioFocus.model_validate(self._focus) if self._focus else None
-        g = self._guide
-        return StudioContext(studio=True, gui_open=self._gui_open(), focus=focus, activity=[_entry(r) for r in shown],
-                             unseen=len(rows), more=len(rows) - len(shown), seen_up_to=seen,
-                             guide=g if (g.steps or g.done or g.stopped) else None)  # fmt: skip
+        return await self.studio_side.studio_context(mark_seen, limit)
 
     async def show_in_studio(self, run_id: str | None = None, save_loc: str | None = None, tab: str | None = None,
                              note: str = "") -> dict[str, Any]:
         """Ask the GUI to show a banner pointing at a run or experiment. Returns ``{shown, gui_open}``."""
-        if not self.studio:
-            body = {"run_id": run_id, "save_loc": save_loc, "tab": tab, "note": note}
-            return dict(await self._studio_api("POST", "/api/studio/show", body, timeout_s=10))
-        if not run_id and not save_loc:
-            raise ServiceError("bad_request", "Say what to show: a run_id or a save_loc.")
-        if tab is not None and tab not in SHOW_TABS:
-            raise ServiceError("bad_request", f"tab must be one of {', '.join(SHOW_TABS)}")
-        host = None
-        if run_id:
-            row = self.cache_().run_row(run_id)
-            if row is None:
-                raise ServiceError("unknown_run", f"Unknown run {run_id!r}.", fix="list_runs shows the runs.")
-            host = row["host"]
-            save_loc = save_loc or ((row.get("snapshot") or {}).get("save_loc"))
-        note = " ".join(str(note or "").split())[:500]
-        self.engine_().emit(None, host, "studio.show", {"run_id": run_id, "save_loc": save_loc, "tab": tab,
-                                                        "note": note})  # fmt: skip
-        return {"shown": True, "gui_open": self._gui_open(), "studio_url": self.studio_url}
+        return await self.studio_side.show_in_studio(run_id, save_loc, tab, note)
 
     # ---- Claude's guide: a stack of GUI elements for the user to click (Amendment 11) -------------------------
-    def _guide_changed(self) -> GuideState:
-        self.engine_().emit(None, None, "studio.guide", self._guide.model_dump(mode="json"))
-        return self._guide
-
     async def get_guide(self) -> GuideState:
-        if not self.studio:
-            return GuideState.model_validate(await self._studio_api("GET", "/api/studio/guide"))
-        return self._guide
-
-    def _guide_step(self, s: GuideStepIn) -> GuideStep:
-        t = s.target.strip()
-        if t not in GUIDE_FIXED_TARGETS and not GUIDE_TARGET.match(t):
-            raise ServiceError("bad_request", f"Unknown guide target {t!r}.",
-                               fix="Use one of the targets listed in guide_user's description.")  # fmt: skip
-        save_loc = s.save_loc
-        if s.run_id:
-            row = self.cache_().run_row(s.run_id)
-            if row is None:
-                raise ServiceError("unknown_run", f"Unknown run {s.run_id!r}.", fix="list_runs shows the runs.")
-            save_loc = save_loc or (row.get("snapshot") or {}).get("save_loc")
-        if t == "experiment" and not (save_loc or s.run_id):
-            raise ServiceError("bad_request", "An `experiment` step needs a save_loc or a run_id.")
-        return GuideStep(id="g-" + secrets.token_hex(4), target=t, note=" ".join(s.note.split())[:200],
-                         save_loc=save_loc, run_id=s.run_id)  # fmt: skip
+        return await self.studio_side.get_guide()
 
     async def set_guide(self, steps: list[GuideStepIn], mode: Literal["replace", "push"] = "replace") -> GuideState:
         """Claude's guide: a stack of GUI elements for the user to click, the top first. ``push`` puts the new steps
         on top of the current ones (a detour); ``replace`` starts over. No steps clears it."""
-        steps = [GuideStepIn.model_validate(x) for x in steps]
-        if not self.studio:
-            body = {"steps": [x.model_dump(mode="json") for x in steps], "mode": mode}
-            return GuideState.model_validate(await self._studio_api("PUT", "/api/studio/guide", body))
-        new = [self._guide_step(x) for x in steps]
-        if mode == "push":
-            stack = new + self._guide.steps
-            if len(stack) > GUIDE_MAX_STEPS:
-                raise ServiceError("bad_request", f"A guide holds at most {GUIDE_MAX_STEPS} steps.")
-            self._guide = self._guide.model_copy(update={"steps": stack, "stopped": False})
-        else:
-            if len(new) > GUIDE_MAX_STEPS:
-                raise ServiceError("bad_request", f"A guide holds at most {GUIDE_MAX_STEPS} steps.")
-            self._guide = GuideState(steps=new)
-        return self._guide_changed()
+        return await self.studio_side.set_guide([GuideStepIn.model_validate(x) for x in steps], mode)
 
     async def pop_guide(self, step_id: str, how: Literal["clicked", "skipped"] = "clicked") -> GuideState:
         """The user clicked (or skipped) the top step. A stale id (not the top) changes nothing. Studio session only."""
-        if not self.studio:
-            raise ServiceError("unsupported", "Only CREDIT Studio's browser tab follows a guide.")
-        g = self._guide
-        if not g.steps or g.steps[0].id != step_id:
-            return g  # a second click, or a step Claude already replaced
-        self._guide = g.model_copy(update={"steps": g.steps[1:], "done": g.done + 1,
-                                           "skipped": g.skipped + (how == "skipped")})  # fmt: skip
-        return self._guide_changed()
+        return await self.studio_side.pop_guide(step_id, how)
 
     async def clear_guide(self, by_user: bool = False) -> GuideState:
-        if not self.studio:
-            return GuideState.model_validate(await self._studio_api("DELETE", "/api/studio/guide"))
-        self._guide = GuideState(done=self._guide.done, skipped=self._guide.skipped,
-                                 stopped=by_user and bool(self._guide.steps))  # fmt: skip
-        return self._guide_changed()
-
-    async def _studio_api(self, method: str, path: str, body: dict[str, Any] | None = None,
-                          timeout_s: float = 60) -> Any:  # fmt: skip
-        """Call the running CREDIT Studio with the bearer token (this process isn't the studio)."""
-        info = read_studio_info(self.settings.home)
-        try:
-            token = self.settings.token_path.read_text().strip()
-        except OSError:
-            token = ""
-        if info is None or not token:
-            raise ServiceError("needs_studio", "Approvals happen in CREDIT Studio, which isn't running.",
-                               fix="Ask the user to start it (run: credit-studio), open its link, then try again.")
-        factory = self._studio_client_factory or _default_studio_client
-        try:
-            async with factory(timeout_s) as client:
-                resp = await client.request(method, info["url"].rstrip("/") + path, json=body,
-                                            headers={"Authorization": f"Bearer {token}"})  # fmt: skip
-        except Exception as e:
-            raise ServiceError("needs_studio", f"CREDIT Studio did not answer ({type(e).__name__}).",
-                               fix="Check that credit-studio is running.") from None
-        try:
-            data = resp.json()
-        except ValueError:
-            data = None
-        if resp.status_code == 200:
-            return data
-        err = (data or {}).get("error") if isinstance(data, dict) else None
-        err = err if isinstance(err, dict) else {}
-        raise ServiceError(str(err.get("code") or "internal"), str(err.get("message") or f"HTTP {resp.status_code}"),
-                           fix=err.get("fix"), data=err.get("data") or {})  # fmt: skip
+        return await self.studio_side.clear_guide(by_user)
 
     async def list_runs(
         self, host: str | None = None, states: list[str] | None = None, max_age_s: float | None = 300
@@ -1785,21 +1559,6 @@ class Service:
 CSV_PENDING_RESYNC_S = 3.0
 SUBMIT_BASE_TIMEOUT_S = 60.0
 SUBMIT_PER_JOB_TIMEOUT_S = 130.0  # each qsub/sbatch may take up to 120 s (A5.5)
-
-
-def _entry(row: dict[str, Any]) -> ActivityEntry:
-    return ActivityEntry.model_validate({**row, "at": datetime.fromtimestamp(row["at"], tz=timezone.utc)})
-
-
-def _jsonable(obj: Any) -> Any:
-    """Pydantic models and plain containers, as JSON-ready data (for the approvals table)."""
-    if hasattr(obj, "model_dump"):
-        return obj.model_dump(mode="json")
-    if isinstance(obj, dict):
-        return {str(k): _jsonable(v) for k, v in obj.items()}
-    if isinstance(obj, (list, tuple)):
-        return [_jsonable(v) for v in obj]
-    return obj
 
 
 def _matches(until: str, evs: list[dict[str, Any]], start_state: str) -> bool:

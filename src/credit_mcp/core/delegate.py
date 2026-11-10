@@ -6,6 +6,8 @@
   one-shot verb to ``/api/remote/{host}`` with the bearer token and returns the remote response unchanged. It never
   opens SSH itself. With no live studio, every call is ``needs_login`` with the ``login_hint``.
 - ``follow`` is not delegated (only the owner follows, A1.12).
+- ``StudioEndpoint`` is the one way any non-studio process reaches the studio's HTTP API (this transport, and
+  ``core.studio.StudioClient`` for approvals, activity and the guide): ``studio.json`` + the bearer token, one client.
 """
 
 from __future__ import annotations
@@ -88,23 +90,20 @@ def _default_client(timeout_s: float) -> Any:
     return httpx2.AsyncClient(trust_env=False, timeout=timeout_s)
 
 
-class StudioDelegateTransport(Transport):
-    """One-shot verbs for an ``inproc`` host, run by the studio over its session."""
+class StudioNotRunning(Exception):
+    """No live ``studio.json``, or no token in ``$CREDIT_MCP_HOME/token``: there is no studio to ask."""
 
-    kind = "inproc"
 
-    def __init__(self, profile: HostProfile, home: str | os.PathLike | None = None,
-                 client_factory: Callable[[float], Any] | None = None):  # fmt: skip
-        super().__init__(profile)
+class StudioEndpoint:
+    """The running CREDIT Studio, as seen from another process: where it is (``studio.json``), the bearer token
+    (``Settings.token_path``) and the HTTP client every call uses."""
+
+    def __init__(self, home: str | os.PathLike | None = None, client_factory: Callable[[float], Any] | None = None):
         self.home = credit_mcp_home(home)
         self.client_factory = client_factory or _default_client
 
-    def login_hint(self) -> str:
-        from .inproc import login_hint
-
-        return login_hint(self.host)
-
-    def _studio(self) -> tuple[str, str] | None:
+    def locate(self) -> tuple[str, str] | None:
+        """``(base_url, token)`` of the live studio, or None."""
         info = read_studio_info(self.home)
         if info is None:
             return None
@@ -114,19 +113,44 @@ class StudioDelegateTransport(Transport):
             return None
         return (info["url"].rstrip("/"), token) if token else None
 
+    async def request(self, method: str, path: str, *, timeout_s: float, json: Any = None,
+                      params: dict[str, Any] | None = None) -> Any:  # fmt: skip
+        """One authenticated request; returns the response. Raises ``StudioNotRunning`` before any network attempt
+        when there is no studio; transport errors (connect, timeout) propagate for the caller to map."""
+        studio = self.locate()
+        if studio is None:
+            raise StudioNotRunning()
+        url, token = studio
+        async with self.client_factory(timeout_s) as client:
+            return await client.request(method, url + path, json=json, params=params,
+                                        headers={"Authorization": f"Bearer {token}"})  # fmt: skip
+
+
+class StudioDelegateTransport(Transport):
+    """One-shot verbs for an ``inproc`` host, run by the studio over its session."""
+
+    kind = "inproc"
+
+    def __init__(self, profile: HostProfile, home: str | os.PathLike | None = None,
+                 client_factory: Callable[[float], Any] | None = None):  # fmt: skip
+        super().__init__(profile)
+        self.home = credit_mcp_home(home)
+        self.endpoint = StudioEndpoint(self.home, client_factory)
+
+    def login_hint(self) -> str:
+        from .inproc import login_hint
+
+        return login_hint(self.host)
+
     def _no_studio(self, why: str = "CREDIT Studio is not running") -> TransportError:
         return TransportError("needs_login", f"{why}. {self.login_hint()}.")
 
     async def call(self, verb: str, request: dict[str, Any] | None, timeout_s: float = 60) -> dict[str, Any]:
-        studio = self._studio()
-        if studio is None:
-            raise self._no_studio()
-        url, token = studio
         body = {"verb": verb, "request": request or {}, "timeout_s": timeout_s}
         try:
-            async with self.client_factory(timeout_s + 15) as client:
-                resp = await client.post(f"{url}/api/remote/{self.host}", json=body,
-                                         headers={"Authorization": f"Bearer {token}"})  # fmt: skip
+            resp = await self.endpoint.request("POST", f"/api/remote/{self.host}", json=body, timeout_s=timeout_s + 15)
+        except StudioNotRunning:
+            raise self._no_studio() from None
         except Exception as e:
             if "timeout" in type(e).__name__.lower():
                 raise TransportError("timeout", f"{verb} on {self.host} (through CREDIT Studio) timed out") from None
@@ -162,15 +186,11 @@ class StudioDelegateTransport(Transport):
     async def status(self) -> ConnectionStatus:
         from .inproc import needs_login_status
 
-        studio = self._studio()
-        if studio is None:
-            return needs_login_status(self.host)
-        url, token = studio
         try:
-            async with self.client_factory(15.0) as client:
-                resp = await client.get(f"{url}/api/connection", params={"host": self.host},
-                                        headers={"Authorization": f"Bearer {token}"})  # fmt: skip
+            resp = await self.endpoint.request("GET", "/api/connection", params={"host": self.host}, timeout_s=15.0)
             rows = resp.json() if resp.status_code == 200 else None
+        except StudioNotRunning:
+            return needs_login_status(self.host)
         except Exception:
             rows = None
         if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
