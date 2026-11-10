@@ -263,6 +263,11 @@ def derive(f: RunFacts, now: datetime) -> RunSnapshot:
             comment=s.get("comment"),
         )
         view.walltime_used_s, view.walltime_limit_s = parse_hms(view.walltime_used), parse_hms(view.walltime_limit)
+        elapsed = _secs(view.ended_at, view.started_at)
+        if elapsed is not None and elapsed >= 0 and (view.walltime_used_s is None or elapsed > view.walltime_used_s):
+            # Sync stops asking the scheduler once a job has its exit marker, so a job that ran and ended between
+            # syncs (laptop asleep) has no scheduler walltime; its own start and exit markers give it.
+            view.walltime_used_s, view.walltime_used = elapsed, fmt_hms(elapsed, with_seconds=True)
         if (ev_exit or ev_sig) and st in LIVE_JOB_STATES:
             view.state = "finished"  # an exit or signal marker beats a scheduler state that hasn't caught up
         comment = (s.get("comment") or "").lower()
