@@ -460,6 +460,7 @@ should confirm); **D** = `destructiveHint`.
 | Run | `plan_run` | RO | {preprocess, train, rollout, realtime, plot} × host. Returns the resolved scripts, chain, resources, warnings, a GPU-hours estimate, the PBS estimated start when available, a walltime check against the measured epoch time, and a `plan_id`. |
 | | `start_run` | $ | Executes a `plan_id` (it expires, and the config hash must match). Writes the ledger entry and `run.json`. |
 | | `list_runs` / `get_run` | RO | Snapshot: state, chain, epoch/batch, latest metrics, last checkpoint, ETA, health, `as_of`. Takes `max_age_s`. |
+| | `list_experiments` | RO | Runs grouped by `save_loc` as CREDIT Studio shows them (`GET /api/experiments`): needs-you reasons first, focus run, lifecycle stages, the config to edit. |
 | | `wait_for_run` | RO | Long-poll until {state_change, epoch, checkpoint, finished} or timeout. |
 | | `get_run_metrics` / `get_run_logs` | RO | CSV columns as JSON. Logs are scoped to the run, collapse tqdm `\r` frames, and support tail and grep. |
 | | `diagnose_run` | RO | Exit and signal markers, the extracted traceback, and rules ported from the troubleshooting table (OOM, the preflight hang banner, c10d rendezvous, NaN, walltime, a cancelled `afterok` chain). |

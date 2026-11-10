@@ -51,7 +51,7 @@ def test_healthz_is_open(client: TestClient) -> None:
     assert client.get("/healthz").json() == {"ok": True}
 
 
-@pytest.mark.parametrize("path", ["/", "/api/runs", "/events", "/mcp", "/api/runs/train-20261030T120000-a1b2"])
+@pytest.mark.parametrize("path", ["/", "/api/runs", "/api/experiments", "/events", "/mcp", "/api/runs/train-20261030T120000-a1b2"])
 def test_auth_required(client: TestClient, path: str) -> None:
     r = client.get(path)
     assert r.status_code == 401
@@ -152,6 +152,20 @@ def test_api_runs_and_details(client: TestClient, world, hpc) -> None:
     assert d["run_id"] == killed and "walltime" in d["summary"]
     assert client.get("/api/hosts", headers=AUTH).json()[0]["name"] == "fake"
     assert client.get("/api/examples", headers=AUTH).json() == ["smoke"]
+
+
+def test_api_experiments(client: TestClient, world) -> None:
+    xs = client.get("/api/experiments?max_age_s=0", headers=AUTH).json()
+    train = next(x for x in xs if world.train in x["run_ids"])
+    assert train["key"] == f"{world.exp}/wx" and train["name"] == "wx" and train["focus_run_id"] == world.train
+    assert train["attention"] == [] and [s["key"] for s in train["stages"]][3] == "train"
+    assert train["stages"][3]["status"] == "active" and train["editable_config"] == train["config"]
+    # A pending approval to cancel the train run: its experiment needs the person, and comes first.
+    asked = client.post("/api/approvals", headers=AUTH, json={"action": "cancel_run", "args": {"run_id": world.train}})
+    xs = client.get("/api/experiments", headers=AUTH).json()
+    assert xs[0]["run_ids"] == [world.train] and xs[0]["attention"] == ["approval waiting"]
+    assert xs[0]["approval_ids"] == [asked.json()["approval_id"]]
+    assert {x["focus_run_id"] for x in xs} == {world.train, world.rollout}
 
 
 def test_api_errors(client: TestClient, world, hpc) -> None:

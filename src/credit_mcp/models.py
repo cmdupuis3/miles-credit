@@ -247,6 +247,41 @@ class RunSnapshot(_Model):
     cli_actions: CliActions = Field(default_factory=CliActions)
 
 
+StageKey = Literal["configure", "check", "preprocess", "train", "rollout", "evaluate"]
+StageStatus = Literal["done", "active", "wait", "fail", "next", "todo"]
+
+
+class ExperimentStage(_Model):
+    """One step of an experiment's lifecycle, judged from its runs (core/experiments.py)."""
+
+    key: StageKey
+    status: StageStatus = Field(description="`next`: the first step not started after the last finished one.")
+    why: str = Field(description="What the status was judged from.")
+
+
+class Experiment(_Model):
+    """The runs that share a `save_loc`, and what needs the person there."""
+
+    key: str = Field(description='The `save_loc`, or "run:<run_id>" for a run without one.')
+    name: str
+    save_loc: str | None
+    config: str | None = Field(description="The newest train run's config, else the newest run's.")
+    host: str
+    run_ids: list[str] = Field(description="Newest first.")
+    focus_run_id: str = Field(description="The run the experiment's state is about: the newest live one, else the "
+                              "newest.")  # fmt: skip
+    train_run_id: str | None = Field(description="The newest train run.")
+    attention: list[str] = Field(description="Why it needs the person (failed, stopped, a health flag, approvals "
+                                 "waiting); empty when it doesn't.")  # fmt: skip
+    approval_ids: list[str] = Field(description="Pending or running approvals that concern it.")
+    updated: datetime | None = Field(description="The latest activity known in any of its runs.")
+    stale: bool
+    stages: list[ExperimentStage]
+    editable_config: str | None = Field(description="The config to edit: the experiment's own, not a run's "
+                                        "submitted snapshot when there is one.")  # fmt: skip
+    editable_config_is_snapshot: bool = Field(description="Only a run snapshot (under .credit/runs/) was found.")
+
+
 class LocalEvent(_Model):
     seq: int
     run_id: str | None = None

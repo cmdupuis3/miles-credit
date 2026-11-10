@@ -616,6 +616,10 @@ def create_app(
         return await s.list_runs(host=q.get("host"), states=_csv(q.get("states")),
                                  max_age_s=_float(q.get("max_age_s"), 300))
 
+    async def experiments(r: Request) -> Any:
+        q = r.query_params
+        return await s.list_experiments(host=q.get("host"), max_age_s=_float(q.get("max_age_s"), 300))
+
     async def run(r: Request) -> Any:
         return await s.get_run(r.path_params["run_id"], max_age_s=_float(r.query_params.get("max_age_s"), 60))
 
@@ -858,6 +862,7 @@ def create_app(
         Route("/api/system", E(system)),
         Route("/api/examples", E(examples)),
         Route("/api/runs", E(runs)),
+        Route("/api/experiments", E(experiments)),
         Route("/api/runs/{run_id}", E(run)),
         Route("/api/runs/{run_id}/metrics", E(metrics)),
         Route("/api/runs/{run_id}/events", E(run_events)),

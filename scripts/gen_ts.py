@@ -27,7 +27,7 @@ from pydantic import BaseModel
 OUT = Path(__file__).resolve().parents[2] / "credit-gui" / "src" / "api" / "types.gen.ts"
 
 ALIASES = ["RunKind", "RunState", "JobStateName", "HealthFlag", "Severity", "ConnectionState", "ApprovalAction",
-           "ApprovalState"]
+           "ApprovalState", "StageKey", "StageStatus"]
 
 
 def ts_literal(v: Any) -> str:

@@ -51,6 +51,7 @@ from ..models import (
     EditOp,
     EditResult,
     EventPage,
+    Experiment,
     FileEntry,
     Finding,
     GuideState,
@@ -77,6 +78,7 @@ from .bus import POLL_S, Notifier
 from .cache import Cache
 from .configedit import apply_ops, unified_diff
 from .diagnose import diagnose
+from .experiments import group_experiments
 from .follow import FollowChannel
 from .health import FINAL_STATES, cancel_cli, settle_job_views
 from .planner import Planner
@@ -1357,6 +1359,16 @@ class Service:
                 continue
             out.append(snap)
         return out
+
+    async def list_experiments(self, host: str | None = None, max_age_s: float | None = 300) -> list[Experiment]:
+        """The runs of ``list_runs`` grouped by ``save_loc``, needs-you first (core/experiments.py). Approvals live in
+        the studio's memory: another process asks it, and without a studio no approval counts."""
+        runs = await self.list_runs(host=host, max_age_s=max_age_s)
+        try:
+            approvals = await self.list_approvals(["pending", "running"])
+        except ServiceError:
+            approvals = []
+        return group_experiments(runs, approvals)
 
     async def sync(self, host: str | None = None, run_ids: list[str] | None = None) -> list[SyncReport]:
         reports: list[SyncReport] = []

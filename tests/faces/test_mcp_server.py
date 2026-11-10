@@ -21,7 +21,7 @@ pytestmark = pytest.mark.anyio
 EXPECTED_TOOLS = {
     "connection_status", "sync", "describe_system", "list_components", "describe_component", "search_docs",
     "check_config", "read_config", "edit_config", "create_config", "list_examples", "copy_template",
-    "convert_config", "plan_run", "start_run", "list_runs", "get_run", "wait_for_run", "get_run_metrics",
+    "convert_config", "plan_run", "start_run", "list_runs", "list_experiments", "get_run", "wait_for_run", "get_run_metrics",
     "get_run_events", "get_run_logs", "diagnose_run", "cancel_run", "resume_run", "adopt_run", "list_files",
     "read_file", "plot_fields", "list_outputs", "open_dashboard", "get_approval", "get_studio_context",
     "show_in_studio", "guide_user",
@@ -86,7 +86,7 @@ async def test_tool_listing_schemas_and_annotations(studio) -> None:
         assert "next" in t.output_schema["properties"], t.name
         assert t.annotations is not None, t.name
     ro = [n for n, t in tools.items() if t.annotations.read_only_hint]
-    assert {"get_run", "list_runs", "plan_run", "resume_run", "wait_for_run", "diagnose_run"} <= set(ro)
+    assert {"get_run", "list_runs", "list_experiments", "plan_run", "resume_run", "wait_for_run", "diagnose_run"} <= set(ro)
     assert tools["start_run"].annotations.open_world_hint is True
     assert tools["start_run"].annotations.read_only_hint is False
     assert set(tools["start_run"].input_schema["properties"]) == {"plan_id"}
@@ -116,6 +116,7 @@ HAPPY = [
     ("list_examples", {}, "smoke"),
     ("copy_template", {"name": "smoke", "dest": f"{EXP}/copy.yml"}, "Copied example"),
     ("list_runs", {}, "2 runs"),
+    ("list_experiments", {}, "2 experiments"),
     ("get_run", {"run_id": TRAIN}, "RUNNING"),
     ("get_run_metrics", {"run_id": TRAIN}, "2 epoch rows"),
     ("get_run_metrics", {"run_id": TRAIN, "source": "progress"}, "loss.mean"),
@@ -156,6 +157,20 @@ async def test_tool_happy_path(studio, world, name: str, args: dict, needle: str
         assert "<" not in hint and "start_run" not in hint, hint
         assert re.fullmatch(r"[a-z_]+\(.*\)", hint), hint
         assert hint.split("(")[0] in EXPECTED_TOOLS, hint
+
+
+async def test_list_experiments_leads_with_what_needs_the_user(studio, world) -> None:
+    await studio.request_approval("cancel_run", {"run_id": world.train})
+    async with Client(build_server(studio)) as c:
+        r = await c.call_tool("list_experiments", {})
+    assert not r.is_error, r.content[0].text
+    text = r.content[0].text
+    assert "Needs you (1):\n- wx: approval waiting" in text and "Others:\n" in text
+    assert "configure=done check=done preprocess=done train=active rollout=todo evaluate=todo" in text
+    xs = r.structured_content["experiments"]
+    assert xs[0]["focus_run_id"] == world.train and xs[0]["attention"] == ["approval waiting"]
+    assert r.structured_content["next"][:2] == [f'get_run(run_id="{world.train}")',
+                                               f'get_approval(approval_id="{xs[0]["approval_ids"][0]}")']
 
 
 async def _plan(c: Client, world) -> dict:

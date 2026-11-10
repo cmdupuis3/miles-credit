@@ -51,6 +51,7 @@ from credit_mcp.models import (
     CancelResult,
     EditOp,
     EditResult,
+    Experiment,
     GuideState,
     GuideStepIn,
     LocalEvent,
@@ -452,7 +453,7 @@ async def _service_error_result(service: "Service", e: ServiceError) -> CallTool
 
 # What a tool call looks like in CREDIT Studio's activity log (Amendment 10): a verb and the id it was given.
 _TOOL_TEXT = {
-    "list_runs": "Listed the runs", "get_run": "Looked at run", "get_run_metrics": "Read the metrics of",
+    "list_runs": "Listed the runs", "list_experiments": "Listed the experiments", "get_run": "Looked at run", "get_run_metrics": "Read the metrics of",
     "get_run_logs": "Read the log of", "get_run_events": "Read the events of", "diagnose_run": "Diagnosed",
     "wait_for_run": "Waited on", "open_dashboard": "Opened the dashboard of", "sync": "Synced",
     "plan_run": "Planned a run of", "start_run": "Asked to start plan", "resume_run": "Planned a resume of",
@@ -876,7 +877,7 @@ def build_server(service: "Service", *, bus: SubscriptionBus | None = None) -> M
             if s.state == "needs_login" and s.login_command:
                 line += f". The user must run in a terminal: {s.login_command}"
             lines.append(line)
-        nxt = [_call("list_runs")] if any(s.state in ("connected", "local") for s in sts) else []
+        nxt = [_call("list_experiments"), _call("list_runs")] if any(s.state in ("connected", "local") for s in sts) else []
         return _result(out.ConnectionOut(hosts=sts, next=nxt), "Hosts: " + "; ".join(lines) + ".")
 
     @tool("sync", "Sync runs from HPC", RO,
@@ -889,7 +890,8 @@ def build_server(service: "Service", *, bus: SubscriptionBus | None = None) -> M
             f"{r.host}: {r.runs_updated} runs updated, {r.new_runs} new, {r.events} events"
             + (f", errors: {'; '.join(r.errors)}" if r.errors else "") + "." for r in reports
         )
-        return _result(out.SyncOut(reports=reports, next=[_call("list_runs")]), text or "Nothing to sync.")
+        return _result(out.SyncOut(reports=reports, next=[_call("list_experiments"), _call("list_runs")]),
+                       text or "Nothing to sync.")
 
     # ---- learn ---------------------------------------------------------------------
     @tool("describe_system", "Describe HPC system", RO,
@@ -1194,6 +1196,38 @@ def build_server(service: "Service", *, bus: SubscriptionBus | None = None) -> M
         nxt = [_call("get_run", run_id=r.run_id) for r in (active or runs)[:3]]
         model = out.RunListOut(runs=runs, as_of=oldest, stale=stale, cli="credit status", next=nxt)
         return _result(model, text)
+
+    @tool("list_experiments", "List experiments", RO,
+          "List experiments: the runs that share a `save_loc`, as CREDIT Studio shows them. Each has `attention` "
+          "(why it needs the user: failed, stopped, a health flag, approvals waiting), its runs (newest first, "
+          "`focus_run_id` the live or newest one), the lifecycle `stages` (configure, check, preprocess, train, "
+          "rollout, evaluate: done/active/wait/fail/next/todo, with `why`) and `editable_config`, the config to "
+          "edit (not a run's snapshot). Needs-you experiments come first. Served from the cache when younger than "
+          "`max_age_s` seconds.")
+    async def list_experiments(host: str | None = None, max_age_s: float = 300
+                               ) -> Annotated[CallToolResult, out.ExperimentListOut]:
+        xs = await service.list_experiments(host=host, max_age_s=max_age_s)
+        stale = any(x.stale for x in xs)
+        needs = [x for x in xs if x.attention]
+        rest = [x for x in xs if not x.attention]
+
+        def line(x: Experiment) -> str:
+            strip = " ".join(f"{s.key}={s.status}" for s in x.stages)
+            why = f": {', '.join(x.attention)}" if x.attention else ""
+            return (f"- {x.name}{why} ({x.save_loc or 'no save_loc'} on {x.host}; run {x.focus_run_id}"
+                    + (f" of {len(x.run_ids)}" if len(x.run_ids) > 1 else "") + f"{', STALE' if x.stale else ''}) "
+                    f"[{strip}]")
+        if not xs:
+            text = "No experiments found."
+        else:
+            text = (f"{len(xs)} experiments{' (some STALE: HPC unreachable, showing cached data)' if stale else ''}. "
+                    + (f"Needs you ({len(needs)}):\n" + "\n".join(map(line, needs)) if needs
+                       else "None needs you."))  # fmt: skip
+            if rest:
+                text += "\nOthers:\n" + "\n".join(map(line, rest))
+        nxt = [_call("get_run", run_id=x.focus_run_id) for x in (needs or xs)[:3]]
+        nxt += [_call("get_approval", approval_id=a) for x in needs for a in x.approval_ids][:2]
+        return _result(out.ExperimentListOut(experiments=xs, stale=stale, next=nxt), text)
 
     @tool("get_run", "Get a run", RO,
           "Get one run's snapshot: state, jobs (queued with estimated start, running with walltime used), epoch and "

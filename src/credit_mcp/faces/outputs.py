@@ -19,6 +19,7 @@ from credit_mcp.models import (
     Diagnosis,
     EditResult,
     EventPage,
+    Experiment,
     GuideState,
     Listing,
     Logs,
@@ -135,6 +136,12 @@ class RunListOut(_Out):
     as_of: datetime | None = Field(None, description="Oldest as_of among the runs.")
     stale: bool = False
     cli: str | None = _CLI
+    next: list[str] = _NEXT
+
+
+class ExperimentListOut(_Out):
+    experiments: list[Experiment] = Field(description="Needs-you first, then live, then by last update.")
+    stale: bool = Field(False, description="Some run's data is cached because its host is unreachable.")
     next: list[str] = _NEXT
 
 
