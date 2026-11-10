@@ -13,7 +13,8 @@ configure, launch, watch and evaluate CREDIT experiments on NCAR HPC.
   - approvals and the sandbox
 
   See [`../credit-mcp/DESIGN.md`](../credit-mcp/DESIGN.md) and
-  [`../credit-mcp/CONTRACTS.md`](../credit-mcp/CONTRACTS.md).
+  [`../credit-mcp/CONTRACTS.md`](../credit-mcp/CONTRACTS.md) (the HPC protocol is in
+  [`../miles-credit/docs/source/remote-protocol.md`](../miles-credit/docs/source/remote-protocol.md)).
 
 This document keeps the sketch's screens and principles, moves its architecture onto what was built, and lists what
 the API still lacks.
@@ -54,7 +55,7 @@ New, from building the MCP server:
    login expired), the screen says how old it is and why, instead of going blank.
 5. **Nothing spends or writes without a person.** Starting, cancelling, adopting and config writes go through a plan
    or a diff that the user sees first. Requests from Claude arrive in the **Approvals** panel, and only this browser
-   session can approve them (CONTRACTS A9).
+   session can approve them (CONTRACTS.md, "Approvals").
 6. **Text from HPC is data.** Logs, configs and tracebacks are rendered as text, never as HTML, and never acted on
    automatically.
 
@@ -390,7 +391,7 @@ one **activity log** that both write and both read, and a **focus** record of wh
 - **Claude points, the user decides.** `show_in_studio(run_id | save_loc, tab, note)` sends a `studio.show` event.
   The GUI shows a banner with Claude's note (as text) and an Open button; it never navigates by itself. It changes
   nothing on HPC, so it needs no approval. The result says whether a GUI was open to see it.
-- **Claude guides, the user clicks** (`guide_user`, amendment 11). Claude sets a stack of GUI elements to click,
+- **Claude guides, the user clicks** (`guide_user`, CONTRACTS.md "Guides"). Claude sets a stack of GUI elements to click,
   the next one on top: "open this experiment → Config tab → the num_epoch field → Save".
   - **The halo:** the top step's element gets a gently pulsing halo (a still one with reduced motion), and a small
     bar shows Claude's note, "step 2 of 4", Skip and Stop.
@@ -569,12 +570,12 @@ not share components with the browser.
 | 9 | No CSP; the GUI isn't served yet | Safety | Serve `static/gui/` at `/` with `Content-Security-Policy: default-src 'self'`. Keep the placeholder page as a fallback. |
 | 10 | Run results carry only headline epoch columns | Per-variable table | Already the design: fetch per-variable series with `metrics?columns=` (trial S4). |
 | 11 | Notifications for approvals | Approvals | A dedicated `approval.*` SSE subscription exists. The browser Notification API needs only a permission prompt. |
-| 12 | ~~Run snapshots carry `latest_epoch` only, not epoch rows~~ | All-experiments sparklines | **Done 2026-11-05** (CONTRACTS amendment 9): snapshots carry `epoch_tail`, the last 50 validation-loss values ending at `latest_epoch`. MCP tool results leave it out. |
-| 13 | ~~`POST /api/plans/{id}/start` takes no `confirm_gpu_hours`~~ | Launch, Resume | **Done 2026-11-04** (CONTRACTS amendment 8): the start body takes `{confirm_gpu_hours}`, session only. Launch and Resume ask for the estimate, rounded up to hundredths, when a plan is over the per-plan budget. |
-| 14 | ~~The log read and `log.appended` carry no byte offsets~~ | Live log | **Done 2026-11-04** (amendment 8): the `logs` verb returns its cursor `offset`, and `log.appended` carries `path`, `start` and `offset`. The GUI drops appends by offset and matches text only for one that straddles the read. |
-| 15 | ~~`/login` answers with a 303~~ | Login | **Done 2026-11-04** (amendment 8): `/login` answers with a page that moves on with `<meta http-equiv="refresh">`, a same-site navigation, so the cookie is sent even when the link was opened from another site. |
-| 16 | ~~No way for Claude and the GUI to know about each other~~ | Working alongside Claude (§5.10) | **Done 2026-11-05** (CONTRACTS amendment 10): an activity log both actors write and read, with a seen cursor; the GUI's focus; `get_studio_context` and `show_in_studio`; the Activity view and Claude's banners. |
-| 17 | ~~Claude can't show the user where to click~~ | Working alongside Claude (§5.10) | **Done 2026-11-05** (amendment 11): `guide_user`, a stack of `data-guide` targets with a pulsing halo on the top one, popped as the user clicks. |
+| 12 | ~~Run snapshots carry `latest_epoch` only, not epoch rows~~ | All-experiments sparklines | **Done 2026-11-05** (CONTRACTS.md, "Run state and health"): snapshots carry `epoch_tail`, the last 50 validation-loss values ending at `latest_epoch`. MCP tool results leave it out. |
+| 13 | ~~`POST /api/plans/{id}/start` takes no `confirm_gpu_hours`~~ | Launch, Resume | **Done 2026-11-04** (CONTRACTS.md, "Starting a plan"): the start body takes `{confirm_gpu_hours}`, session only. Launch and Resume ask for the estimate, rounded up to hundredths, when a plan is over the per-plan budget. |
+| 14 | ~~The log read and `log.appended` carry no byte offsets~~ | Live log | **Done 2026-11-04** (CONTRACTS.md, "Log offsets"): the `logs` verb returns its cursor `offset`, and `log.appended` carries `path`, `start` and `offset`. The GUI drops appends by offset and matches text only for one that straddles the read. |
+| 15 | ~~`/login` answers with a 303~~ | Login | **Done 2026-11-04** (CONTRACTS.md, "Authentication"): `/login` answers with a page that moves on with `<meta http-equiv="refresh">`, a same-site navigation, so the cookie is sent even when the link was opened from another site. |
+| 16 | ~~No way for Claude and the GUI to know about each other~~ | Working alongside Claude (§5.10) | **Done 2026-11-05** (CONTRACTS.md, "Activity log and focus"): an activity log both actors write and read, with a seen cursor; the GUI's focus; `get_studio_context` and `show_in_studio`; the Activity view and Claude's banners. |
+| 17 | ~~Claude can't show the user where to click~~ | Working alongside Claude (§5.10) | **Done 2026-11-05** (CONTRACTS.md, "Guides"): `guide_user`, a stack of `data-guide` targets with a pulsing halo on the top one, popped as the user clicks. |
 
 ---
 
