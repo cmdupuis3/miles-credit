@@ -2,7 +2,7 @@
 
 Routes:
 - `/mcp`        streamable HTTP MCP, from the same `build_server`
-- `/api/*`      JSON endpoints mirroring `ServiceAPI` (bodies and responses are the shared pydantic models)
+- `/api/*`      JSON endpoints mirroring `Service` (bodies and responses are the shared pydantic models)
 - `/events`     SSE of `LocalEvent` JSON (`id: <seq>`), `Last-Event-ID` replay, `?runs=a,b&types=x,y&after=N`
 - `/healthz`    liveness, no auth
 - `/login?t=`   redeems a one-time login code (never the token), sets the `credit_studio` cookie, and moves on to
@@ -35,7 +35,7 @@ import contextlib
 from contextlib import asynccontextmanager
 from http.cookies import SimpleCookie
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import anyio
 import anyio.abc
@@ -51,9 +51,12 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from credit_mcp.core.delegate import remove_studio_info, write_studio_info
 from credit_mcp.models import GUIDE_MAX_STEPS, EditOp, GuideStepIn, RunKind
-from credit_mcp.service_api import ServiceAPI, ServiceError
+from credit_mcp.service_api import ServiceError
 
 from .mcp_server import _aclosing, build_server
+
+if TYPE_CHECKING:
+    from credit_mcp.core.service import Service
 
 logger = logging.getLogger(__name__)
 
@@ -421,7 +424,7 @@ class EventStream:
     """`GET /events`: LocalEvents as SSE. Ends when the service's subscription ends, the client leaves, or the
     client stops reading (a send blocked for `send_timeout_s`)."""
 
-    def __init__(self, service: ServiceAPI, keepalive_s: float = 15.0, send_timeout_s: float = 30.0):
+    def __init__(self, service: Service, keepalive_s: float = 15.0, send_timeout_s: float = 30.0):
         self.service = service
         self.keepalive_s = keepalive_s
         self.send_timeout_s = send_timeout_s
@@ -514,7 +517,7 @@ class _GuiAssets:
 
 
 def create_app(
-    service: ServiceAPI,
+    service: Service,
     token: str,
     *,
     port: int = 8765,
@@ -526,8 +529,8 @@ def create_app(
 ) -> Starlette:
     """Build the studio ASGI app. `manage_service` makes the app lifespan call `service.start()`/`stop()`.
 
-    `home` is where `studio.json` goes (default: the service's own `home`; a service without one, like the test
-    fakes, gets no discovery file). `gui_dir` holds the built GUI (default `GUI_DIR`); without an `index.html` there,
+    `home` is where `studio.json` goes (default: the service's own `home`; a stand-in without one, like a test
+    double, gets no discovery file). `gui_dir` holds the built GUI (default `GUI_DIR`); without an `index.html` there,
     `/` serves the placeholder page."""
     gui = Path(gui_dir) if gui_dir is not None else GUI_DIR
     gui_index = gui / "index.html"

@@ -7,13 +7,9 @@ import pytest
 
 from credit_mcp.core.service import Service
 from credit_mcp.models import EditOp
-from credit_mcp.service_api import ServiceAPI, ServiceError
+from credit_mcp.service_api import ServiceError
 
 pytestmark = pytest.mark.anyio
-
-
-def test_implements_protocol(tmp_path):
-    assert isinstance(Service(home=tmp_path), ServiceAPI)
 
 
 async def test_hosts_and_status(svc, hpc):

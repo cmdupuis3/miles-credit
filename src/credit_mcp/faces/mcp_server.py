@@ -23,7 +23,7 @@ import contextlib
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from importlib import resources as importlib_resources
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import anyio
 import anyio.abc
@@ -61,9 +61,12 @@ from credit_mcp.models import (
     StudioContext,
     StudioFocus,
 )
-from credit_mcp.service_api import ServiceAPI, ServiceError
+from credit_mcp.service_api import ServiceError
 
 from . import outputs as out
+
+if TYPE_CHECKING:  # annotations only: this face imports nothing from core at runtime
+    from credit_mcp.core.service import Service
 
 logger = logging.getLogger(__name__)
 
@@ -428,7 +431,7 @@ def approval_outcome(a: dict[str, Any], finish: Callable[[dict[str, Any]], CallT
         fix=f"Tell the user to approve it there, then call get_approval(approval_id=\"{aid}\")."))
 
 
-async def _service_error_result(service: ServiceAPI, e: ServiceError) -> CallToolResult:
+async def _service_error_result(service: "Service", e: ServiceError) -> CallToolResult:
     login = e.data.get("login_command")
     if e.code == "needs_login" and not login:
         try:
@@ -488,7 +491,7 @@ def _tool_activity(name: str, kwargs: dict[str, Any]) -> dict[str, Any]:
             "path": data.get("path") or data.get("dest"), "host": data.get("host")}  # fmt: skip
 
 
-def _guard(service: ServiceAPI) -> Callable[[Callable[..., Awaitable[CallToolResult]]], Callable[..., Any]]:
+def _guard(service: "Service") -> Callable[[Callable[..., Awaitable[CallToolResult]]], Callable[..., Any]]:
     """Wrap a tool body so `ServiceError` becomes a structured isError result. Keeps the signature for the SDK.
 
     Each call is also logged in CREDIT Studio's activity log (the user sees what Claude did), and a result gets one
@@ -599,7 +602,7 @@ class SubscriptionBridge:
       client subscribed to, query included, plus the bare URI.
     """
 
-    def __init__(self, service: ServiceAPI, bus: SubscriptionBus, interval: float = UPDATE_INTERVAL_S) -> None:
+    def __init__(self, service: "Service", bus: SubscriptionBus, interval: float = UPDATE_INTERVAL_S) -> None:
         self.service = service
         self.bus = bus
         self.debounce = _Debouncer(bus, interval)
@@ -759,7 +762,7 @@ def _aclosing(stream: Any) -> Any:
 # ---------------------------------------------------------------------------
 
 
-def build_server(service: ServiceAPI, *, bus: SubscriptionBus | None = None) -> MCPServer:
+def build_server(service: "Service", *, bus: SubscriptionBus | None = None) -> MCPServer:
     """Build the CREDIT MCP server over `service`. The caller owns `service.start()` / `stop()`."""
     bus = bus or InMemorySubscriptionBus()
     bridge = SubscriptionBridge(service, bus)
@@ -1564,7 +1567,7 @@ def _make_lifespan(bridge: SubscriptionBridge) -> Callable[[MCPServer], Any]:
     return lifespan
 
 
-def _register_resources(server: MCPServer, service: ServiceAPI) -> None:
+def _register_resources(server: MCPServer, service: "Service") -> None:
     JSON = "application/json"
 
     async def _get(coro: Awaitable[Any]) -> Any:

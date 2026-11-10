@@ -6,9 +6,15 @@ import sys
 import pytest
 import yaml
 
+from credit_mcp.core.fake import FakeHPC, FakeTransport
+from credit_mcp.core.service import Service
 from credit_mcp.faces import cli
 
-from .fakes import FakeService
+
+def fake_casper(monkeypatch, hpc: FakeHPC) -> None:
+    """`make_service` builds the real Service with its `casper` host backed by the fake HPC."""
+    monkeypatch.setattr(cli, "make_service", lambda home=None: Service(
+        home=home, transports={"casper": FakeTransport("casper", hpc)}, clock=hpc.clock, auto_sync=False, owner=True))
 
 
 def test_add_host_and_hosts(tmp_path, capsys) -> None:
@@ -65,13 +71,14 @@ def test_existing_ssh_profiles_keep_working(tmp_path) -> None:
     assert all(isinstance(make_transport(h), SSHTransport) for h in s.hosts.values())
 
 
-def test_doctor_recommends_inproc_for_ssh_profiles(tmp_path, capsys, monkeypatch) -> None:
+def test_doctor_recommends_inproc_for_ssh_profiles(tmp_path, capsys, monkeypatch, hpc) -> None:
     (tmp_path / "config.yaml").write_text("hosts:\n  casper: {transport: ssh, ssh: casper, python: /p}\n")
-    fake = FakeService()
-    monkeypatch.setattr(cli, "make_service", lambda home=None: fake)
-    with pytest.raises(SystemExit):
+    fake_casper(monkeypatch, hpc)
+    with pytest.raises(SystemExit) as e:
         cli.main_mcp(["--home", str(tmp_path), "doctor"])
+    assert e.value.code == 0
     out = capsys.readouterr().out
+    assert out.startswith("casper       connected")
     assert "tip: casper uses OpenSSH" in out and "credit-mcp add-host casper --ssh USER@HOSTNAME" in out
 
 
@@ -81,10 +88,9 @@ def test_add_host_needs_ssh_or_local(tmp_path) -> None:
     assert e.value.code == 2
 
 
-def test_doctor_uses_service(tmp_path, capsys, monkeypatch) -> None:
-    fake = FakeService()
-    fake.connection = "needs_login"
-    monkeypatch.setattr(cli, "make_service", lambda home=None: fake)
+def test_doctor_uses_service(tmp_path, capsys, monkeypatch, hpc) -> None:
+    hpc.needs_login = True
+    fake_casper(monkeypatch, hpc)
     with pytest.raises(SystemExit) as e:
         cli.main_mcp(["--home", str(tmp_path), "doctor"])
     assert e.value.code == 1
@@ -107,19 +113,19 @@ def test_entry_points_importable() -> None:
 
 @pytest.mark.anyio
 async def test_stdio_server_end_to_end(tmp_path) -> None:
-    """`credit-mcp` (stdio) with the real CLI path, FakeService swapped in for core's Service."""
-    from pathlib import Path
-
+    """`credit-mcp` (stdio) with the real CLI path and Service, its host backed by core's fake HPC."""
     from mcp.client import Client
     from mcp.client.stdio import StdioServerParameters
 
-    root = Path(__file__).resolve().parents[2]
     script = (
-        "import sys; sys.path.insert(0, %r)\n"
-        "from tests.faces.fakes import FakeService\n"
+        "from credit_mcp.core.fake import FakeHPC, FakeTransport\n"
+        "from credit_mcp.core.service import Service\n"
         "from credit_mcp.faces import cli\n"
-        "cli.make_service = lambda home=None: FakeService()\n"
-        "cli.main_mcp(['serve', '--no-sandbox'])\n" % str(root)  # the re-exec would drop the fake
+        f"hpc = FakeHPC({str(tmp_path / 'hpc')!r})\n"
+        "hpc.create_run(); hpc.create_run(kind='rollout')\n"
+        f"cli.make_service = lambda home=None: Service(home={str(tmp_path / 'home')!r}, auto_sync=False, owner=True,\n"
+        "    transports={'fake': FakeTransport('fake', hpc)}, clock=hpc.clock)\n"
+        "cli.main_mcp(['serve', '--no-sandbox'])\n"  # the re-exec would drop the fake
     )
     params = StdioServerParameters(command=sys.executable, args=["-c", script], cwd=str(tmp_path))
     async with Client(params) as c:

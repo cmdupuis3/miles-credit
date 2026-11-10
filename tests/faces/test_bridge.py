@@ -22,11 +22,6 @@ PORT = 8765
 BASE = f"http://127.0.0.1:{PORT}"
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
-
 def asgi_client(app, timeout: float = 30.0) -> httpx2.AsyncClient:
     return httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url=BASE, timeout=timeout)
 

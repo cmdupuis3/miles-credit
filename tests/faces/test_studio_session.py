@@ -20,8 +20,8 @@ from credit_mcp.core.settings import HostProfile, Settings, ensure_token
 from credit_mcp.faces.http_app import create_app
 from credit_mcp.service_api import ServiceError
 
+from ..conftest import make_service
 from ..core.ssh_server import DUO, PASSWORD, SSHTestServer, remote_env, remote_importable
-from .fakes import FakeService
 
 pytestmark = pytest.mark.anyio
 
@@ -103,10 +103,13 @@ async def test_studio_json_lifecycle(env, server):
     assert not path.exists()
 
 
-def test_fake_service_app_writes_no_studio_file(tmp_path, monkeypatch):
+def test_studio_file_goes_to_the_service_home(tmp_path, monkeypatch, hpc):
     monkeypatch.setenv("CREDIT_MCP_HOME", str(tmp_path))
-    with TestClient(create_app(FakeService(), "tok-0123456789", port=PORT), base_url=BASE):
+    service = make_service(tmp_path, hpc)
+    with TestClient(create_app(service, "tok-0123456789", port=PORT), base_url=BASE):
+        assert studio_path(service.home).exists() and service.home != tmp_path
         assert not (tmp_path / "studio.json").exists()
+    assert not studio_path(service.home).exists()
 
 
 # ---- login endpoints: auth and hygiene ---------------------------------------------------------
@@ -117,10 +120,9 @@ AUTH = {"Authorization": f"Bearer {TOKEN}"}
 
 
 @pytest.fixture
-def client():
-    fake = FakeService()
-    with TestClient(create_app(fake, TOKEN, port=PORT), base_url=BASE, follow_redirects=False) as c:
-        c.fake = fake  # type: ignore[attr-defined]
+def client(tmp_path, hpc):
+    with TestClient(create_app(make_service(tmp_path, hpc), TOKEN, port=PORT), base_url=BASE,
+                    follow_redirects=False) as c:
         yield c
 
 
@@ -131,7 +133,6 @@ def test_login_endpoints_need_auth(client, path):
     assert client.post(path, json={}, headers={"Authorization": "Bearer nope"}).status_code == 401
     assert client.post(path, json={}, headers={**AUTH, "Origin": "https://evil.example"}).status_code == 403
     assert client.post(path, json={}, headers={**AUTH, "Host": "evil.example:8765"}).status_code == 421
-    assert not [m for m, _ in client.fake.calls if m in ("begin_login", "continue_login", "logout", "remote_call")]
 
 
 def browser_session(client) -> None:
@@ -139,21 +140,25 @@ def browser_session(client) -> None:
     assert r.status_code == 200
 
 
-def test_login_endpoints_with_auth(client):
-    r = client.post(f"/api/hosts/{HOST}/login", headers={**AUTH, "Origin": BASE})
-    assert r.status_code == 403 and r.json()["error"]["code"] == "approval_required"  # the token can't log in (S4)
-    client.cookies.set("credit_studio", TOKEN)  # nor pass as a browser session
-    assert client.post(f"/api/hosts/{HOST}/login", headers={"Origin": BASE}).status_code == 401
-    client.cookies.clear()
-    browser_session(client)  # the Connect dialog's session
-    r = client.post(f"/api/hosts/{HOST}/login", headers={"Origin": BASE})
-    assert r.status_code == 200 and r.json()["state"] == "prompt"
-    r = client.post(f"/api/hosts/{HOST}/login/login-fake", json={"responses": ["pw"]})
-    assert r.status_code == 200 and r.json()["state"] == "connected"
-    assert client.post(f"/api/hosts/{HOST}/login/other", json={"responses": ["pw"]}).status_code == 404
-    assert client.post(f"/api/hosts/{HOST}/logout").json() == {"ok": True}
-    r = client.post(f"/api/remote/{HOST}", json={"verb": "hello", "request": {}})
-    assert r.status_code == 503 and r.json()["error"]["code"] == "needs_login"
+async def test_login_endpoints_with_auth(env, server):
+    owner = Service(settings=settings(env["home"], env["rhome"]), ssh_connector=server.connector, auto_sync=False)
+    app = create_app(owner, env["token"], port=PORT)
+    auth = env["auth"]
+    async with app.router.lifespan_context(app), asgi_client(app) as c:
+        r = await c.post(f"/api/hosts/{HOST}/login", headers={**auth, "Origin": BASE})
+        assert r.status_code == 403 and r.json()["error"]["code"] == "approval_required"  # the token can't log in (S4)
+        c.cookies.set("credit_studio", env["token"])  # nor pass as a browser session
+        assert (await c.post(f"/api/hosts/{HOST}/login", headers={"Origin": BASE})).status_code == 401
+        c.cookies.clear()
+        await browser(c, app)  # the Connect dialog's session
+        r = await c.post(f"/api/hosts/{HOST}/login", headers={"Origin": BASE})
+        assert r.status_code == 200 and r.json()["state"] == "confirm_host_key"  # a fresh home knows no host key
+        r = await c.post(f"/api/hosts/{HOST}/login/{r.json()['login_id']}", json={"trust_host_key": True})
+        assert r.status_code == 200 and r.json()["state"] == "prompt"
+        assert (await c.post(f"/api/hosts/{HOST}/login/other", json={"responses": ["pw"]})).status_code == 404
+        assert (await c.post(f"/api/hosts/{HOST}/logout")).json() == {"ok": True}
+        r = await c.post(f"/api/remote/{HOST}", json={"verb": "hello", "request": {}})
+        assert r.status_code == 503 and r.json()["error"]["code"] == "needs_login"
 
 
 def test_login_body_errors_never_echo_input(client):

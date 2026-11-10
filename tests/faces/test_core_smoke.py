@@ -6,36 +6,13 @@ import anyio
 import pytest
 from mcp.client import Client
 
+from credit_mcp.core.fake import FakeHPC
 from credit_mcp.faces.http_app import EventStream
 from credit_mcp.faces.mcp_server import build_server
 
-from .fakes import say_yes
-
-try:
-    from credit_mcp.core.fake import FakeHPC, FakeTransport
-    from credit_mcp.core.service import Service
-except ImportError as e:  # pragma: no cover - core not built yet
-    pytest.skip(f"core service not importable: {e}", allow_module_level=True)
+from ..conftest import say_yes
 
 pytestmark = pytest.mark.anyio
-
-
-@pytest.fixture
-def hpc(tmp_path) -> FakeHPC:
-    return FakeHPC(tmp_path / "hpc")
-
-
-@pytest.fixture
-async def svc(tmp_path, hpc, monkeypatch):
-    monkeypatch.setenv("CREDIT_MCP_HOME", str(tmp_path / "mcp-home"))
-    s = Service(home=tmp_path / "home", transports={"fake": FakeTransport("fake", hpc)}, clock=hpc.clock,
-                auto_sync=False, owner=True)
-    s.follow_interval_s = 0.05
-    await s.start()
-    try:
-        yield s
-    finally:
-        await s.stop()
 
 
 def _running_run(hpc: FakeHPC) -> str:

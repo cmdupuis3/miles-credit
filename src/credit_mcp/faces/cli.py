@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 # Standard library only at import time: `serve` and `credit-studio` confine themselves before loading any
 # dependency (DESIGN §10.3), so third-party modules are imported inside the functions, after ensure_sandboxed.
 if TYPE_CHECKING:
-    from credit_mcp.service_api import ServiceAPI
+    from credit_mcp.core.service import Service
 
 
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
@@ -30,7 +30,7 @@ def _home(arg: str | None) -> Path:
     return credit_mcp_home(arg)
 
 
-def make_service(home: Path | None = None) -> ServiceAPI:
+def make_service(home: Path | None = None) -> Service:
     """Build the real `Service` from `credit_mcp.core.service` (imported lazily)."""
     try:
         from credit_mcp.core.service import Service  # type: ignore[import-not-found]

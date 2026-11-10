@@ -30,11 +30,6 @@ pytestmark = pytest.mark.skipif(not _remote_importable(), reason="credit.remote 
 
 
 @pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
-
-@pytest.fixture
 def hpc_env(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()

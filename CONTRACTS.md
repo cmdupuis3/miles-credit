@@ -706,7 +706,7 @@ detail they first read some time ago.
 `number` output schemas. Text summaries say "nan". The A1.15 strings still apply to the JSON API, SSE, the cache
 and `credit.remote`.
 
-**A2.5 `ServiceAPI.read_example(name, host=None) -> str`.** Backed by the remote `examples {name}` verb. It serves
+**A2.5 `Service.read_example(name, host=None) -> str`.** Backed by the remote `examples {name}` verb. It serves
 the resource `credit://examples/{name}`.
 
 ### Amendment 3 (2026-10-30, from faces review)

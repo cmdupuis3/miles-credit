@@ -1,4 +1,4 @@
-"""``Service``: core's implementation of ``credit_mcp.service_api.ServiceAPI``.
+"""``Service``: the one service every face (MCP, HTTP, CLI) codes against, and tests drive over ``core.fake``.
 
 Construction::
 
@@ -14,6 +14,8 @@ Rules:
   runs follow channels and background syncs; others only sync on demand and see the owner's events by polling the
   cache (CONTRACTS A1.12). ``svc.is_owner`` says which.
 - Reads honour ``max_age_s`` and never fail because a host is offline: they return cached data with ``stale=True``.
+  Actions that must reach HPC (plan, start, cancel, write) raise ``ServiceError`` (``credit_mcp.service_api``) with
+  code ``needs_login`` or ``unreachable`` instead.
 - ``inproc`` hosts (CONTRACTS A7): the studio holds the SSH session in memory (``begin_login``/``continue_login``).
   Any other process sends its verbs to the studio (``StudioDelegateTransport``) and never opens SSH itself. A
   non-studio owner hands ownership to a studio that starts later, so the studio runs the follow channels.
@@ -182,6 +184,7 @@ class Service:
     # lifecycle
     # =====================================================================
     async def start(self) -> None:
+        """Open the cache and start background work (follow channels, queued-run syncs)."""
         if self._started:
             return
         self.home.mkdir(parents=True, exist_ok=True)
@@ -205,6 +208,7 @@ class Service:
             self._spawn(self._lock_retry_loop())
 
     async def stop(self) -> None:
+        """Stop background work and close follow channels and the cache."""
         if not self._started:
             return
         self._started = False
@@ -338,6 +342,7 @@ class Service:
             raise ServiceError("unsupported", "log in from CREDIT Studio")
 
     async def begin_login(self, host: str) -> dict[str, Any]:
+        """Start logging in to an `inproc` host: {login_id, state, prompts, instructions, host_key} (A7.2)."""
         t = self._inproc(host)
         self._login_allowed()
         res = await t.session.begin_login()
@@ -347,6 +352,7 @@ class Service:
     async def continue_login(
         self, host: str, login_id: str, responses: list[str] | None = None, trust_host_key: bool = False
     ) -> dict[str, Any]:
+        """Answer the prompts of a login, or confirm a first-seen host key (A7.2)."""
         t = self._inproc(host)
         self._login_allowed()
         res = await t.session.continue_login(login_id, responses=responses, trust_host_key=trust_host_key)
@@ -363,6 +369,7 @@ class Service:
         self._update_follow()
 
     async def logout(self, host: str) -> None:
+        """Close the in-process SSH session of `host`."""
         t = self._inproc(host)
         self._login_allowed()
         await t.session.logout()
@@ -372,7 +379,8 @@ class Service:
     async def remote_call(
         self, host: str, verb: str, request: dict[str, Any] | None = None, timeout_s: float | None = None
     ) -> dict[str, Any]:
-        """One verb over this process's own transport (the studio side of A7.3); never delegates again."""
+        """One verb over this process's own transport (the studio side of A7.3); never delegates again. Returns the
+        remote response object."""
         h = self._host(host)
         if not isinstance(verb, str) or not REMOTE_VERB.match(verb):
             raise ServiceError("bad_request", "verb must be a credit.remote verb name")
@@ -536,6 +544,7 @@ class Service:
         return out
 
     async def describe_system(self, host: str | None = None) -> dict[str, Any]:
+        """The remote `hello` result plus the host profile (never secrets)."""
         h = self._host(host)
         hello = await self.engine_().ensure_hello(h, force=True)
         p = self.settings.hosts[h]
@@ -578,11 +587,13 @@ class Service:
         return str(res.get("text") or "")
 
     async def list_examples(self, host: str | None = None) -> list[str]:
+        """Example configs shipped with CREDIT (remote `examples`)."""
         h = self._host(host)
         res = await self._cached_call(h, "", "examples", {"name": None})
         return list(res.get("examples") or [])
 
     async def read_example(self, name: str, host: str | None = None) -> str:
+        """Text of one example config (remote `examples {name}`)."""
         h = self._host(host)
         res = await self._cached_call(h, name, "examples", {"name": name})
         return str(res.get("text") or "")
@@ -660,6 +671,7 @@ class Service:
         check: bool = True,
         host: str | None = None,
     ) -> EditResult:
+        """Apply ops with comment-preserving YAML round-tripping; write via the remote `write` verb."""
         h = self._host(host)
         cur = await self.read_config(path, host=h)
         if if_sha256 and if_sha256 != cur.sha256:
@@ -690,6 +702,7 @@ class Service:
     async def create_config(
         self, path: str, state: dict[str, Any], write: bool = True, host: str | None = None
     ) -> EditResult:
+        """Non-interactive `credit begin`: remote `build_config`, then (optionally) write and check."""
         h = self._host(host)
         res = await self._remote(h).build_config(state=state, path=path, write=False)
         text = str(res.get("yaml") or "")
@@ -702,6 +715,7 @@ class Service:
         return EditResult(host=h, path=path, diff=unified_diff("", text, path), written=write, sha256=sha, check=chk)
 
     async def copy_template(self, name: str, dest: str, check: bool = True, host: str | None = None) -> EditResult:
+        """Copy an example config to `dest` (must not exist), then optionally check it (`credit init`)."""
         h = self._host(host)
         res = await self._remote(h).call("examples", {"name": name})
         text = str(res.get("text") or "")
@@ -713,6 +727,7 @@ class Service:
     async def convert_config(
         self, path: str, output: str | None = None, answers: dict[str, Any] | None = None, host: str | None = None
     ) -> EditResult:
+        """gen1 -> gen2 conversion (remote `convert`); may raise unsupported."""
         h = self._host(host)
         res = await self._remote(h).call("convert", {"config": path, "output": output, "answers": answers or {}})
         out = str(res.get("output") or res.get("path") or output or path)
@@ -744,6 +759,8 @@ class Service:
 
     async def start_run(self, plan_id: str, created_by: str = "mcp", confirm_gpu_hours: float | None = None,
                         pinned: dict[str, Any] | None = None) -> RunSnapshot:  # fmt: skip
+        """Submit a plan. ``confirm_gpu_hours`` is set only from a person's typed confirmation in the studio;
+        ``pinned`` (request and hashes as shown for approval) makes the submit refuse a plan that changed since."""
         uncertain_key = f"submit_uncertain:{plan_id}"
         uncertain = self.cache_().kv_get(uncertain_key)
         if uncertain:
@@ -815,6 +832,7 @@ class Service:
         return snap
 
     async def resume_run(self, run_id: str, options: dict[str, Any] | None = None) -> Plan:
+        """Plan a new run continuing a train run (`resume_from`, CONTRACTS A1.7); goes through start_run."""
         row = self._run_row(run_id)
         snap = self._snapshot(run_id)
         if snap.kind != "train":
@@ -893,6 +911,8 @@ class Service:
             raise
 
     async def get_run(self, run_id: str, max_age_s: float | None = 60) -> RunSnapshot:
+        """Served from the cache when synced within ``max_age_s`` (None: cache only), else synced first; when the
+        host can't be reached, the cached snapshot comes back with ``stale=True``. Raises ``unknown_run``."""
         row = self.cache_().run_row(run_id)
         if row is None:
             # Maybe a run the ledger knows but we haven't seen yet.
@@ -929,6 +949,7 @@ class Service:
         return self._host(args.get("host"))
 
     def host_transport(self, host: str) -> str:
+        """``inproc`` | ``ssh`` | ``local``."""
         h = self._host(host)
         prof = self.settings.hosts.get(h)
         return prof.transport if prof else str(getattr(self.transports[h], "kind", "ssh"))
@@ -977,7 +998,8 @@ class Service:
                          + (f" at {args['output']}" if args.get("output") else "") + f" on {h}"}  # fmt: skip
 
     async def request_approval(self, action: str, args: dict[str, Any], requested_by: str = "mcp") -> dict[str, Any]:
-        """Queue an action for a person to approve in CREDIT Studio; returns the pending approval."""
+        """Queue an action for a person to approve in CREDIT Studio. Returns the pending approval: ``{approval_id,
+        action, host, args, summary, state: pending, created_at, expires_at, ...}``."""
         if not self.studio:
             return await self._studio_api("POST", "/api/approvals",
                                           {"action": action, "args": args, "requested_by": requested_by})
@@ -1015,6 +1037,8 @@ class Service:
         return out
 
     async def get_approval(self, approval_id: str) -> dict[str, Any]:
+        """``state``: pending | running | done | failed | rejected | expired; ``result`` / ``error`` when finished.
+        Approvals live in the studio's memory; other processes ask it over HTTP."""
         if not self.studio:
             return await self._studio_api("GET", f"/api/approvals/{approval_id}")
         a = self._approvals.get(approval_id)
@@ -1090,6 +1114,8 @@ class Service:
     async def record_activity(self, actor: Literal["user", "agent"], kind: str, text: str, *, key: str | None = None,
                               run_id: str | None = None, save_loc: str | None = None, path: str | None = None,
                               host: str | None = None, data: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Add to the studio's activity log. Returns ``{id, unseen, latest_user, latest_text}``: the user entries an
+        agent hasn't read. Outside the studio it asks the studio over HTTP (as an agent) and never raises."""
         refs = {"run_id": run_id, "save_loc": save_loc, "path": path, "host": host}
         if not self.studio:
             body = {"kind": kind, "text": text, "key": key, "data": data or {}, **refs}
@@ -1112,6 +1138,7 @@ class Service:
                             seen_up_to=int(self.cache_().kv_get(SEEN_KEY, 0) or 0))  # fmt: skip
 
     async def set_focus(self, focus: dict[str, Any]) -> None:
+        """What the studio's browser tab shows now. Only the studio's browser session calls this."""
         if not self.studio:
             raise ServiceError("unsupported", "Only CREDIT Studio's browser tab reports what it shows.")
         self._focus = StudioFocus.model_validate({**focus, "updated_at": self.clock()}).model_dump(mode="json")
@@ -1121,6 +1148,7 @@ class Service:
         return bool(self._focus and self._focus.get("visible") and time.time() - self._focus_at <= GUI_OPEN_S)
 
     async def studio_context(self, mark_seen: bool = True, limit: int = 30) -> StudioContext:
+        """The focus and the user's entries since an agent last looked; ``mark_seen`` moves the seen cursor."""
         if not self.studio:
             try:
                 q = f"?mark_seen={'1' if mark_seen else '0'}&limit={int(limit)}"
@@ -1143,6 +1171,7 @@ class Service:
 
     async def show_in_studio(self, run_id: str | None = None, save_loc: str | None = None, tab: str | None = None,
                              note: str = "") -> dict[str, Any]:
+        """Ask the GUI to show a banner pointing at a run or experiment. Returns ``{shown, gui_open}``."""
         if not self.studio:
             body = {"run_id": run_id, "save_loc": save_loc, "tab": tab, "note": note}
             return dict(await self._studio_api("POST", "/api/studio/show", body, timeout_s=10))
@@ -1189,6 +1218,8 @@ class Service:
                          save_loc=save_loc, run_id=s.run_id)  # fmt: skip
 
     async def set_guide(self, steps: list[GuideStepIn], mode: Literal["replace", "push"] = "replace") -> GuideState:
+        """Claude's guide: a stack of GUI elements for the user to click, the top first. ``push`` puts the new steps
+        on top of the current ones (a detour); ``replace`` starts over. No steps clears it."""
         steps = [GuideStepIn.model_validate(x) for x in steps]
         if not self.studio:
             body = {"steps": [x.model_dump(mode="json") for x in steps], "mode": mode}
@@ -1206,6 +1237,7 @@ class Service:
         return self._guide_changed()
 
     async def pop_guide(self, step_id: str, how: Literal["clicked", "skipped"] = "clicked") -> GuideState:
+        """The user clicked (or skipped) the top step. A stale id (not the top) changes nothing. Studio session only."""
         if not self.studio:
             raise ServiceError("unsupported", "Only CREDIT Studio's browser tab follows a guide.")
         g = self._guide
@@ -1255,6 +1287,8 @@ class Service:
     async def list_runs(
         self, host: str | None = None, states: list[str] | None = None, max_age_s: float | None = 300
     ) -> list[RunSnapshot]:
+        """Runs of `host` (default: all). Each host's site is synced first unless its last good sync is younger than
+        ``max_age_s`` (None: cache only); an unreachable host's runs come back from the cache with ``stale=True``."""
         hosts = [self._host(host)] if host else list(self.transports)
         stale_hosts: set[str] = set()
         done_sites: set[str] = set()
@@ -1339,6 +1373,7 @@ class Service:
     async def get_events(
         self, run_id: str | None = None, after: int = 0, types: list[str] | None = None, limit: int = 500
     ) -> EventPage:
+        """Events from the local cache (no HPC round trip)."""
         evs = self.cache_().events_after(after, [run_id] if run_id else None, types, limit)
         out = [self._local_event(e) for e in evs]
         return EventPage(events=out, next_after=out[-1].seq if out else after)
@@ -1360,6 +1395,8 @@ class Service:
         t1: str | None = None,
         max_age_s: float | None = 60,
     ) -> Metrics:
+        """source=epoch: training_log.csv rows. source=progress: remote `history` (columns -> fields),
+        merged with cached progress events newer than its last bucket; cached-only and stale when offline."""
         snap = await self.get_run(run_id, max_age_s=max_age_s)
         if source == "epoch":
             cols, rows = self.cache_().csv(run_id)
@@ -1414,6 +1451,8 @@ class Service:
         return out
 
     async def list_outputs(self, run_id: str, max_age_s: float | None = 300) -> Outputs:
+        """Checkpoints and forecast files (remote `outputs`), cached for ``max_age_s`` (None: always ask);
+        offline, the cached listing comes back with ``stale=True``."""
         h = self._run_host(run_id)
         key = f"outputs:{run_id}"
         cached, at = self.cache_().kv_get_with_time(key)
@@ -1495,10 +1534,12 @@ class Service:
     async def read_file(
         self, path: str, offset: int = 0, length: int = 1048576, host: str | None = None
     ) -> dict[str, Any]:
+        """The remote `read` result (scoped by credit.remote's allowed roots)."""
         h = self._host(host)
         return await self._remote(h).read(path, offset=offset, length=length)
 
     async def render_fields(self, run_id: str, fields: list[str], **kwargs: Any) -> dict[str, Any]:
+        """Remote `render`; returns {files: [...], images: [{path, mime, base64}]}. May raise unsupported."""
         h = self._run_host(run_id)
         row = self._run_row(run_id)
         run_dir = (row.get("ledger") or {}).get("run_dir")
@@ -1581,6 +1622,10 @@ class Service:
     def subscribe(
         self, run_ids: list[str] | None = None, types: list[str] | None = None, after: int | None = None
     ) -> AsyncIterator[LocalEvent]:
+        """Replay cached events with seq > after (when given), then yield new ones as they arrive.
+
+        Opening a subscription for a running run makes sure its follow channel is open; the
+        channel closes when no subscriber or open-app consumer needs it."""
         return self._subscribe(run_ids, types, after)
 
     async def _subscribe(

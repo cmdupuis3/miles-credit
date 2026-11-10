@@ -410,3 +410,129 @@ class StudioContext(_Model):
     more: int = Field(0, description="Older unseen entries left out of `activity`.")
     seen_up_to: int = 0
     guide: GuideState | None = Field(None, description="Your guide, while one is set or just finished.")
+
+
+# ---- shapes the studio returns as plain dicts (approvals, login, file reads, `hello`) --------------------------------
+# Not validated at runtime: they document the dicts so the GUI's types are generated (credit-gui/src/api/types.gen.ts).
+# Keys may be absent, so the generator makes every field with a default optional.
+
+
+class _Sparse(_Model):
+    """A dict the service returns as is: fields with a default may be missing."""
+
+
+class ApiErrorBody(_Sparse):
+    """The `error` of a failed /api call."""
+
+    code: str
+    message: str
+    fix: str | None = None
+    login_command: str | None = None
+    data: dict[str, Any] | None = None
+
+
+class LoginPrompt(_Sparse):
+    """One keyboard-interactive prompt (password, Duo)."""
+
+    prompt: str
+    echo: bool
+
+
+class HostKey(_Sparse):
+    """The host key to confirm on first connect."""
+
+    fingerprint: str
+    type: str
+
+
+class LoginStep(_Sparse):
+    """One step of the in-process SSH login, relayed to the Connect dialog (CONTRACTS A7.2)."""
+
+    login_id: str | None
+    state: Literal["prompt", "confirm_host_key", "connected", "failed"]
+    prompts: list[LoginPrompt] | None = None
+    instructions: str | None = None
+    host_key: HostKey | None = None
+    error: str | None = None
+
+
+class RemoteFile(_Sparse):
+    """The remote `read` result (GET /api/file)."""
+
+    path: str
+    size: int
+    mtime: float
+    sha256: str
+    offset: int
+    data: str
+    encoding: Literal["utf-8", "base64"]
+    eof: bool
+
+
+class Budgets(_Sparse):
+    """The GPU-hour limits in the host's `remote.yaml`."""
+
+    max_gpu_hours_per_plan: float | None = None
+    max_gpu_hours_per_day: float | None = None
+
+
+class HostPolicy(_Sparse):
+    """`hello.policy` (miles-credit credit/remote/__init__.py)."""
+
+    configured: bool | None = None
+    files: Any = None
+    budgets: Budgets | None = None
+    budget_errors: list[Any] | None = None
+    used_gpu_hours_24h: float | None = None
+    setup_command: str | None = None
+
+
+class RemoteHello(_Sparse):
+    """The parts of the remote `hello` result (`ConnectionStatus.remote`) the GUI reads."""
+
+    credit_version: str | None = None
+    python: str | None = None
+    host: str | None = None
+    user: str | None = None
+    system: str | None = None
+    allowed_roots: list[str] | None = None
+    policy: HostPolicy | None = None
+
+
+ApprovalAction = Literal[
+    "start_run", "cancel_run", "adopt_run", "edit_config", "create_config", "copy_template", "convert_config"
+]
+ApprovalState = Literal["pending", "running", "done", "failed", "rejected", "expired"]
+
+
+class ApprovalSummary(_Sparse):
+    """What the person sees on an approval card, built by the studio from the plan, files and run."""
+
+    title: str | None = None
+    plan: Plan | None = Field(None, description="start_run")
+    gpu_hours: float | None = None
+    budgets: Budgets | None = None
+    diff: str | None = Field(None, description="edit_config, create_config")
+    run_id: str | None = Field(None, description="cancel_run")
+    jobs: list[str] | None = Field(None, description="cancel_run: the run's live jobs when the card was built")
+    scope: str | None = None
+    args: dict[str, Any] | None = Field(None, description="adopt_run")
+
+
+class Approval(_Sparse):
+    """A request that waits for the person in CREDIT Studio's Approvals panel."""
+
+    approval_id: str
+    action: ApprovalAction
+    host: str
+    args: dict[str, Any]
+    summary: ApprovalSummary
+    state: ApprovalState
+    requested_by: str | None
+    created_at: float = Field(description="Unix seconds")
+    expires_at: float
+    decided_at: float | None
+    decided_by: str | None
+    result: Any
+    error: ApiErrorBody | None
+    approve_url: str | None = None
