@@ -5,8 +5,10 @@
 import { batch, computed, effect, signal } from '@preact/signals';
 import { api, ApiError, setUnauthorizedHandler } from '../api/client';
 import { openStream, type StreamStatus } from '../api/events';
-import type { Approval, ConnectionStatus, HostInfo, LocalEvent, RemoteHello, RunSnapshot } from '../api/types.gen';
-import { groupExperiments, type Experiment } from '../lib/experiments';
+import type {
+  Approval, ConnectionStatus, Experiment as ExperimentRow, HostInfo, LocalEvent, RemoteHello, RunSnapshot,
+} from '../api/types.gen';
+import { joinExperiments, type Experiment } from '../lib/experiments';
 import { parseTime } from '../lib/format';
 
 export interface HostView extends ConnectionStatus {
@@ -35,7 +37,9 @@ export const syncError = signal<string | null>(null);
 /** A clock for "12 s ago" labels: one tick a second, shared by everything. */
 export const now = signal(Date.now());
 
-export const experiments = computed(() => groupExperiments(runs.value, approvals.value));
+/** The studio's experiments (GET /api/experiments), reloaded with the runs and the approvals. */
+const experimentRows = signal<ExperimentRow[]>([]);
+export const experiments = computed(() => joinExperiments(experimentRows.value, runs.value, approvals.value));
 export const pendingApprovals = computed(() => approvals.value.filter((a) => a.state === 'pending'));
 
 /** Which run each experiment's tabs show, when the person picked one from the run menu; else its focus run. */
@@ -78,12 +82,34 @@ export async function loadHosts(): Promise<void> {
   }
 }
 
-/** `fresh`: allow the studio to sync stale runs first (slower); otherwise serve its cache. */
+let experimentsAsked = 0;
+
+/** The studio's grouping of its cache, or null when it failed or a newer request was sent meanwhile. */
+async function fetchExperiments(): Promise<ExperimentRow[] | null> {
+  const n = ++experimentsAsked;
+  try {
+    const list = await api.experiments({ max_age_s: CACHE_ONLY });
+    return n === experimentsAsked ? list : null;
+  } catch (e) {
+    handleLoadError(e);
+    return null;
+  }
+}
+
+export async function loadExperiments(): Promise<void> {
+  const rows = await fetchExperiments();
+  if (rows) experimentRows.value = rows;
+}
+
+/** `fresh`: allow the studio to sync stale runs first (slower); otherwise serve its cache. The experiments come right
+ * after, from the cache those runs are in, and land with them. */
 export async function loadRuns(fresh = false): Promise<void> {
   try {
     const list = await api.runs({ max_age_s: fresh ? 300 : CACHE_ONLY });
+    const rows = await fetchExperiments();
     batch(() => {
       runs.value = list;
+      if (rows) experimentRows.value = rows;
       runsLoaded.value = true;
       runsError.value = null;
       studioDown.value = null;
@@ -99,7 +125,11 @@ export async function loadRuns(fresh = false): Promise<void> {
 
 export async function loadApprovals(): Promise<void> {
   try {
-    approvals.value = await api.approvals();
+    const [list, rows] = await Promise.all([api.approvals(), fetchExperiments()]);
+    batch(() => {
+      approvals.value = list;
+      if (rows) experimentRows.value = rows;
+    });
   } catch (e) {
     handleLoadError(e);
   }
@@ -110,6 +140,7 @@ export function putRun(r: RunSnapshot): void {
   const list = runs.value;
   const i = list.findIndex((x) => x.run_id === r.run_id);
   runs.value = i < 0 ? [r, ...list] : list.map((x, j) => (j === i ? r : x));
+  reloadExperiments();
 }
 
 export async function syncNow(): Promise<void> {
@@ -157,6 +188,7 @@ function debounce(fn: () => void, ms: number): () => void {
 const reloadRuns = debounce(() => void loadRuns(), 300);
 const reloadHosts = debounce(() => void loadHosts(), 300);
 const reloadApprovals = debounce(() => void loadApprovals(), 150);
+const reloadExperiments = debounce(() => void loadExperiments(), 300);
 
 function onEvent(ev: LocalEvent): void {
   if (ev.type === 'run.added' || ev.type === 'run.updated') reloadRuns();

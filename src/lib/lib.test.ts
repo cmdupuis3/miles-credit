@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { Approval, PlanBudget, RunSnapshot } from '../api/types.gen';
+import type { Approval, Experiment as ExperimentRow, PlanBudget, RunSnapshot } from '../api/types.gen';
 import { budgetLine, confirmAmount, isPerPlanRefusal } from './budget';
-import { editablePath, groupExperiments, runLabel, stages, toneOf } from './experiments';
+import { editablePath, joinExperiments, runLabel, toneOf } from './experiments';
 import { ago, duration, sig, shq, toNum, utcTime } from './format';
 import { admitAppend, dropOverlap, splitUnfinished } from './logs';
 import { lossTail, mergeRows, parseVarColumn, perVarColumns, rowsOf, validTwins } from './metrics';
@@ -20,10 +20,13 @@ function run(p: Partial<RunSnapshot>): RunSnapshot {
   };
 }
 
-const started = [{ index: 1, job_id: '1.pbs', job_key: '1', state: 'running' as const, raw_state: 'R',
-  exit_status: null, signal: null, exec_host: 'c1', estimated_start: null, started_at: '2026-11-04T10:05:00Z',
-  ended_at: null, walltime_used: '01:00:00', walltime_limit: '12:00:00', walltime_used_s: 3600,
-  walltime_limit_s: 43200, comment: null, end_cause: null, walltime_exceeded: false }];
+function row(p: Partial<ExperimentRow> & Pick<ExperimentRow, 'key' | 'run_ids'>): ExperimentRow {
+  return {
+    name: p.key.split('/').pop()!, save_loc: p.key, config: null, host: 'casper', focus_run_id: p.run_ids[0]!,
+    train_run_id: null, attention: [], approval_ids: [], updated: null, stale: false, stages: [], editable_config: null,
+    editable_config_is_snapshot: false, ...p,
+  };
+}
 
 describe('format', () => {
   it('reads API floats, including NaN sent as a string', () => {
@@ -82,53 +85,42 @@ describe('metrics', () => {
 });
 
 describe('experiments', () => {
-  it('groups runs by save_loc and picks the live run as focus', () => {
-    const xs = groupExperiments([
-      run({ run_id: 'train-old', state: 'stopped', created: '2026-11-01T00:00:00Z' }),
-      run({ run_id: 'train-new', state: 'running', created: '2026-11-03T00:00:00Z', jobs: started }),
-      run({ run_id: 'roll', kind: 'rollout', state: 'completed', save_loc: '/s/other', created: '2026-11-02T00:00:00Z' }),
-    ]);
-    expect(xs.map((x) => x.name)).toEqual(['exp', 'other']);
-    expect(xs[0]!.focus.run_id).toBe('train-new');
-    expect(xs[0]!.label).toBe('Training');
-    expect(xs[1]!.label).toBe('Rolled out');
-  });
-  it('sorts experiments that need the user first', () => {
-    const xs = groupExperiments([
-      run({ run_id: 'a', save_loc: '/s/a', state: 'running' }),
-      run({ run_id: 'b', save_loc: '/s/b', state: 'completed' }),
-      run({ run_id: 'c', save_loc: '/s/c', state: 'failed' }),
-      run({ run_id: 'd', save_loc: '/s/d', state: 'running', health: ['stalled'] }),
-    ]);
-    expect(xs.map((x) => x.key)).toEqual(['/s/c', '/s/d', '/s/a', '/s/b']);
-    expect(xs[1]!.attentionWhy).toEqual(['stalled']);
-  });
-  it('ties a pending approval to its experiment', () => {
+  it('joins the studio\'s experiments with the runs and approvals, and labels them', () => {
     const appr = { approval_id: 'appr-1', action: 'cancel_run', host: 'casper', args: { run_id: 'b' },
       summary: { title: 'Cancel run b' }, state: 'pending', requested_by: 'claude', created_at: 0, expires_at: 0,
       decided_at: null, decided_by: null, result: null, error: null } as Approval;
-    const xs = groupExperiments([run({ run_id: 'a', save_loc: '/s/a' }),
-      run({ run_id: 'b', save_loc: '/s/b', state: 'completed' })], [appr]);
-    expect(xs[0]!.key).toBe('/s/b');
-    expect(xs[0]!.attentionWhy).toEqual(['approval waiting']);
-  });
-  it('derives the lifecycle strip from runs', () => {
-    const running = stages({ config: '/s/exp/config.yml', runs: [run({ jobs: started })] });
-    expect(running.map((s) => s.status)).toEqual(['done', 'done', 'done', 'active', 'todo', 'todo']);
-    const trained = stages({ config: '/s/exp/config.yml', runs: [run({ state: 'completed', jobs: started })] });
-    expect(trained.map((s) => s.status)).toEqual(['done', 'done', 'done', 'done', 'next', 'todo']);
-    const fresh = stages({ config: '/s/exp/config.yml', runs: [run({ state: 'queued' })] });
-    expect(fresh.map((s) => s.status)).toEqual(['done', 'todo', 'todo', 'wait', 'todo', 'todo']);
-    const stopped = stages({ config: 'c', runs: [run({ state: 'stopped', jobs: started })] });
-    expect(stopped[3]!.status).toBe('fail');
+    const rows = [
+      row({ key: '/s/b', run_ids: ['b', 'b0'], focus_run_id: 'b', train_run_id: 'b', attention: ['approval waiting'],
+        approval_ids: ['appr-1'], updated: '2026-11-04T12:00:00Z',
+        stages: [{ key: 'train', status: 'done', why: 'train run b is completed' }] }),
+      row({ key: '/s/r', run_ids: ['r'] }),
+      row({ key: '/s/gone', run_ids: ['nope'] }),
+    ];
+    const runs = [run({ run_id: 'b', save_loc: '/s/b', state: 'completed' }),
+      run({ run_id: 'b0', save_loc: '/s/b', state: 'stopped' }),
+      run({ run_id: 'r', kind: 'rollout', save_loc: '/s/r', state: 'completed', target: { cluster: 'derecho' } }),
+      run({ run_id: 'new', save_loc: '/s/r', state: 'queued' })]; // just started: not in the list yet
+    const xs = joinExperiments(rows, runs, [appr]);
+    expect(xs.map((x) => x.key)).toEqual(['/s/b', '/s/r']);
+    expect(xs[0]).toMatchObject({ label: 'Trained', tone: 'done', where: 'Casper', attention: true,
+      attentionWhy: ['approval waiting'], updated: Date.parse('2026-11-04T12:00:00Z') });
+    expect(xs[0]!.runs.map((r) => r.run_id)).toEqual(['b', 'b0']);
+    expect(xs[0]!.train?.run_id).toBe('b');
+    expect(xs[0]!.approvals).toEqual([appr]);
+    expect(xs[0]!.stages).toEqual([{ key: 'train', label: 'Train', cmd: 'credit submit', tab: 'monitor',
+      status: 'done', why: 'train run b is completed' }]);
+    expect(xs[1]).toMatchObject({ label: 'Rolled out', where: 'Derecho', attention: false, train: null });
+    expect(xs[1]!.runs.map((r) => r.run_id)).toEqual(['new', 'r']);
   });
   it('edits the experiment config, never a run snapshot', () => {
-    const resumed = run({ run_id: 'r2', config: '/s/exp/.credit/runs/train-1/config.yml' });
-    const first = run({ run_id: 'r1', config: '/s/exp/config.yml' });
-    expect(editablePath({ config: resumed.config, runs: [resumed, first] }, resumed))
-      .toEqual({ path: '/s/exp/config.yml', snapshot: false });
-    expect(editablePath({ config: resumed.config, runs: [resumed] }, resumed))
-      .toEqual({ path: '/s/exp/.credit/runs/train-1/config.yml', snapshot: true });
+    const snap = '/s/exp/.credit/runs/train-1/config.yml';
+    const own = { editableConfig: '/s/exp/config.yml', editableConfigIsSnapshot: false };
+    expect(editablePath(own, run({ config: snap }))).toEqual({ path: '/s/exp/config.yml', snapshot: false });
+    expect(editablePath(own, run({ config: '/s/exp/rollout.yml' })))
+      .toEqual({ path: '/s/exp/rollout.yml', snapshot: false });
+    const none = { editableConfig: snap, editableConfigIsSnapshot: true };
+    expect(editablePath(none, run({ config: snap }))).toEqual({ path: snap, snapshot: true });
+    expect(editablePath(none, run({ config: null }))).toEqual({ path: snap, snapshot: true });
   });
   it('labels and tones states', () => {
     expect(runLabel({ kind: 'preprocess', state: 'running' })).toBe('Preprocessing');

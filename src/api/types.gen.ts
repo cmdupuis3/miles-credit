@@ -12,6 +12,8 @@ export type Severity = "error" | "warning" | "info";
 export type ConnectionState = "connected" | "needs_login" | "unreachable" | "local";
 export type ApprovalAction = "start_run" | "cancel_run" | "adopt_run" | "edit_config" | "create_config" | "copy_template" | "convert_config";
 export type ApprovalState = "pending" | "running" | "done" | "failed" | "rejected" | "expired";
+export type StageKey = "configure" | "check" | "preprocess" | "train" | "rollout" | "evaluate";
+export type StageStatus = "done" | "active" | "wait" | "fail" | "next" | "todo";
 
 /** What a guide step can point at without a parameter; the GUI marks each with data-guide (Amendment 11). */
 export const GUIDE_FIXED_TARGETS = ["nav:new", "nav:all", "nav:approvals", "nav:activity", "button:sync", "panel:loss", "panel:vars", "panel:log", "panel:jobs", "button:resume", "button:cancel", "panel:changes", "button:save", "button:discard", "panel:plan", "button:submit", "panel:rollouts"] as const;
@@ -190,6 +192,44 @@ export interface EventPage {
   events: LocalEvent[];
   /** Pass as `after` to continue. */
   next_after: number;
+}
+
+/** The runs that share a `save_loc`, and what needs the person there. */
+export interface Experiment {
+  /** The `save_loc`, or "run:<run_id>" for a run without one. */
+  key: string;
+  name: string;
+  save_loc: string | null;
+  /** The newest train run's config, else the newest run's. */
+  config: string | null;
+  host: string;
+  /** Newest first. */
+  run_ids: string[];
+  /** The run the experiment's state is about: the newest live one, else the newest. */
+  focus_run_id: string;
+  /** The newest train run. */
+  train_run_id: string | null;
+  /** Why it needs the person (failed, stopped, a health flag, approvals waiting); empty when it doesn't. */
+  attention: string[];
+  /** Pending or running approvals that concern it. */
+  approval_ids: string[];
+  /** The latest activity known in any of its runs. */
+  updated: string | null;
+  stale: boolean;
+  stages: ExperimentStage[];
+  /** The config to edit: the experiment's own, not a run's submitted snapshot when there is one. */
+  editable_config: string | null;
+  /** Only a run snapshot (under .credit/runs/) was found. */
+  editable_config_is_snapshot: boolean;
+}
+
+/** One step of an experiment's lifecycle, judged from its runs (core/experiments.py). */
+export interface ExperimentStage {
+  key: "configure" | "check" | "preprocess" | "train" | "rollout" | "evaluate";
+  /** `next`: the first step not started after the last finished one. */
+  status: "done" | "active" | "wait" | "fail" | "next" | "todo";
+  /** What the status was judged from. */
+  why: string;
 }
 
 export interface FileEntry {

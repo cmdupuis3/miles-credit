@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { RunSnapshot } from '../api/types.gen';
+import type { Experiment as ExperimentRow, RunSnapshot } from '../api/types.gen';
 import { draftText, focusOf, showNote, viewText } from './bridge';
-import { findExperiment, groupExperiments } from './experiments';
+import { findExperiment, joinExperiments } from './experiments';
 
 function run(p: Partial<RunSnapshot>): RunSnapshot {
   return {
@@ -15,7 +15,16 @@ function run(p: Partial<RunSnapshot>): RunSnapshot {
   };
 }
 
-const [x] = groupExperiments([run({}), run({ run_id: 'roll-1', kind: 'rollout', created: '2026-11-03T10:00:00Z' })]);
+function row(p: Partial<ExperimentRow> & Pick<ExperimentRow, 'key' | 'run_ids'>): ExperimentRow {
+  return {
+    name: p.key.split('/').pop()!, save_loc: p.key, config: null, host: 'casper', focus_run_id: p.run_ids[0]!,
+    train_run_id: null, attention: [], approval_ids: [], updated: null, stale: false, stages: [], editable_config: null,
+    editable_config_is_snapshot: false, ...p,
+  };
+}
+
+const [x] = joinExperiments([row({ key: '/s/exp', run_ids: ['train-1', 'roll-1'] })],
+  [run({}), run({ run_id: 'roll-1', kind: 'rollout', created: '2026-11-03T10:00:00Z' })], []);
 
 describe('the bridge', () => {
   it('words views and drafts for the activity log', () => {

@@ -4,7 +4,7 @@
 import type {
   ActivityPage, ApiErrorBody, Approval, LoginStep, RemoteFile, ActivityRequest, FocusRequest, GuidePopRequest, GuideState,
   CancelRequest, CancelResult, CheckRequest, ConvertRequest, CopyTemplateRequest, CheckResult, ConfigText, ConnectionStatus, DecideRequest, Diagnosis,
-  EditRequest, EditResult, EventPage, HostInfo, Listing, Logs, Metrics, Outputs, Plan, PlanRequest, ResumeRequest,
+  EditRequest, EditResult, EventPage, Experiment, HostInfo, Listing, Logs, Metrics, Outputs, Plan, PlanRequest, ResumeRequest,
   RunSnapshot, StartRequest, SyncReport, SyncRequest,
 } from './types.gen';
 
@@ -96,6 +96,7 @@ export const api = {
   sync: (body: SyncRequest = {}) => post<SyncReport[]>('/api/sync', body),
 
   runs: (q: { host?: string; states?: string[]; max_age_s?: number } = {}) => get<RunSnapshot[]>('/api/runs', q),
+  experiments: (q: { host?: string; max_age_s?: number } = {}) => get<Experiment[]>('/api/experiments', q),
   metrics: (id: string, q: MetricsQuery, signal?: AbortSignal) =>
     get<Metrics>(`/api/runs/${enc(id)}/metrics`, { ...q }, signal),
   runEvents: (id: string, q: { after?: number; types?: string[]; limit?: number } = {}) =>

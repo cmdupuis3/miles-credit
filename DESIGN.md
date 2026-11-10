@@ -558,8 +558,8 @@ not share components with the browser.
 
 | # | Gap | Needed by | Proposal |
 |---|---|---|---|
-| 1 | No *experiment* resource: runs only | Rail, all-experiments, stage strip | Group runs by `save_loc` in the studio (`GET /api/experiments`). Add configs with no run yet from a read-only `experiments` verb that scans the `remote.yaml` roots for `*.yml` with `save_loc`, plus `training_log.csv`. |
-| 2 | No lifecycle stage | Stage strip, banners | Derive it in the studio from runs plus file probes (scaler file, `rollout/`, scores). Add the probes to `outputs`. |
+| 1 | No *experiment* resource: runs only | Rail, all-experiments, stage strip | Done: the studio groups runs by `save_loc` (`GET /api/experiments`, also Claude's `list_experiments`). Still to add: configs with no run yet from a read-only `experiments` verb that scans the `remote.yaml` roots for `*.yml` with `save_loc`, plus `training_log.csv`. |
+| 2 | No lifecycle stage | Stage strip, banners | Derived in the studio from runs (`Experiment.stages`). Still to add: file probes (scaler file, `rollout/`, scores), and the probes to `outputs`. |
 | 3 | Check is slow remotely | Config live check | Split `check` into static (no torch) and deep. Run the static one often, the deep one on request. See open question 3. |
 | 4 | `render` unsupported | Results quick look | Implement `render` on HPC (a PNG per field from the checkpoint, the `credit plot` code). Optionally run it as a short PBS job for big models. |
 | 5 | No scores | Results scorecard | A `scores` verb reading `credit metrics` output, plus a "score this rollout" plan. |

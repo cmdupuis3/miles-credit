@@ -3,7 +3,7 @@
 import type { TargetedKeyboardEvent } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { CopyButton, Pill, StaleBadge } from '../components/ui';
-import { editablePath, stages, toneOf, runLabel, type Experiment as Exp, type Stage, type Tab } from '../lib/experiments';
+import { editablePath, toneOf, runLabel, type Experiment as Exp, type Stage, type Tab } from '../lib/experiments';
 import { dateTime } from '../lib/format';
 import { navigate } from '../lib/router';
 import type { RunSnapshot } from '../api/types.gen';
@@ -31,10 +31,9 @@ function LazyConfig(props: { x: Exp; run: RunSnapshot }) {
 const ICON: Record<string, string> = { done: '✓', fail: '!' };
 
 function StageStrip({ x, tab }: { x: Exp; tab: Tab }) {
-  const list = stages(x);
   return (
     <nav class="life" aria-label="Lifecycle">
-      {list.map((s: Stage) => (
+      {x.stages.map((s: Stage) => (
         <button type="button" key={s.key} class={`stage ${s.status}`}
           title={`${s.label}: ${s.status === 'next' ? 'next step' : s.status} (${s.why})`}
           aria-current={s.tab === tab && s.key === 'train' ? 'step' : undefined}

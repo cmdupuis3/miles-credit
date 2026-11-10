@@ -11,10 +11,9 @@ import { DiffView } from '../components/DiffView';
 import { Cli, ErrorNote, toast } from '../components/ui';
 import { ago, amount, dateTime, relative, toNum } from '../lib/format';
 import {
-  approvals, enableNotifications, loadApprovals, loadRuns, notifyPermission, now, runs,
+  approvals, enableNotifications, experiments, loadApprovals, loadRuns, notifyPermission, now,
 } from '../state/store';
 import { href } from '../lib/router';
-import { groupExperiments } from '../lib/experiments';
 import type { Approval } from '../api/types.gen';
 
 function who(a: Approval): string {
@@ -22,9 +21,9 @@ function who(a: Approval): string {
   return r === 'mcp' ? 'an MCP client' : r;
 }
 
-/** The experiment an approval concerns, for a link back to it. */
+/** The experiment a pending or running approval concerns (the studio matches them), for a link back to it. */
 function experimentLink(a: Approval): { key: string; name: string } | null {
-  const ex = groupExperiments(runs.value, [a]).find((x) => x.approvals.length);
+  const ex = experiments.value.find((x) => x.approvals.some((p) => p.approval_id === a.approval_id));
   return ex ? { key: ex.key, name: ex.name } : null;
 }
 

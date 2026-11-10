@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { describe, expect, it } from 'vitest';
-import { GUIDE_FIXED_TARGETS, type GuideStep, type RunSnapshot } from '../api/types.gen';
-import { groupExperiments } from './experiments';
+import { GUIDE_FIXED_TARGETS, type Experiment as ExperimentRow, type GuideStep, type RunSnapshot } from '../api/types.gen';
+import { joinExperiments } from './experiments';
 import { experimentPage, marks, placement, stepName, tabFor } from './guide';
 
 function run(p: Partial<RunSnapshot>): RunSnapshot {
@@ -16,7 +16,16 @@ function run(p: Partial<RunSnapshot>): RunSnapshot {
   };
 }
 
-const list = groupExperiments([run({}), run({ run_id: 'train-2', save_loc: '/s/other', name: 'other' })]);
+function row(p: Partial<ExperimentRow> & Pick<ExperimentRow, 'key' | 'run_ids'>): ExperimentRow {
+  return {
+    name: p.key.split('/').pop()!, save_loc: p.key, config: null, host: 'casper', focus_run_id: p.run_ids[0]!,
+    train_run_id: null, attention: [], approval_ids: [], updated: null, stale: false, stages: [], editable_config: null,
+    editable_config_is_snapshot: false, ...p,
+  };
+}
+
+const list = joinExperiments([row({ key: '/s/exp', run_ids: ['train-1'] }), row({ key: '/s/other', run_ids: ['train-2'] })],
+  [run({}), run({ run_id: 'train-2', save_loc: '/s/other', name: 'other' })], []);
 const step = (target: string, p: Partial<GuideStep> = {}): GuideStep =>
   ({ id: 'g-1', target, note: '', save_loc: null, run_id: null, ...p });
 
