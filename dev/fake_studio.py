@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from credit_mcp.core.fake import FakeHPC, FakeTransport, RemoteErr
+from credit_mcp.core.fake import FakeHPC, FakeTransport, miles_credit
 from credit_mcp.core.inproc import InprocTransport
 from credit_mcp.core.service import Service
 from credit_mcp.core.settings import HostProfile, ensure_token
@@ -82,99 +82,67 @@ class LiveClock:
         self.offset -= timedelta(seconds=seconds)
 
 
-class DemoHPC(FakeHPC):
-    """FakeHPC with a budget policy in `hello`, gen2-looking configs, and a fuller `outputs`."""
+def demo_hpc(root: Path, clock: LiveClock, hostname: str) -> FakeHPC:
+    """Core's FakeHPC (the real credit.remote verbs) dressed as an NCAR login node: its runs target casper, and
+    examples/docs come from the miles-credit checkout. Budgets are set in `remote.yaml` once the history is built
+    (see `main`), so the real `submit` enforces them."""
+    hpc = FakeHPC(root, clock=clock, hostname=hostname)  # type: ignore[arg-type]
+    hpc.credit_version = "2.1.0 (fake)"
+    hpc.repo_root = Path(miles_credit().remote._repo_root())
+    hpc.target_defaults.update(cluster="casper", server="casper-pbs", queue="casper", account="NVST0001")
+    hpc.verbs["check"] = lambda req: demo_check(hpc, req)
+    hpc.latency_s["check"] = 2.0  # like the real one's torch import
+    return hpc
 
-    def v_hello(self, req: dict[str, Any]) -> dict[str, Any]:
-        out = super().v_hello(req)
-        out.update(system="casper", host="casper-login1", credit_version="2.1.0 (fake)")
-        out["policy"] = {
-            "configured": True, "files": str(self.home / ".credit" / "remote.yaml"), "redact": [], "audit": True,
-            "budgets": {"max_gpu_hours_per_plan": 50.0, "max_gpu_hours_per_day": 200.0}, "budget_errors": [],
-            "used_gpu_hours_24h": 12.4, "setup_command": "credit remote-setup",
-        }
-        return out
 
-    def create_run(self, *args: Any, **kwargs: Any) -> str:
-        run_id = super().create_run(*args, **kwargs)
-        rj = self.run_json(run_id)  # core's fake targets derecho; these runs are on casper
-        rj["target"].update(cluster="casper", server="casper-pbs", queue="casper", account="NVST0001")
-        self._write_run_json(run_id, rj)
-        return run_id
+BUDGETS = {"budgets": {"max_gpu_hours_per_plan": 50.0, "max_gpu_hours_per_day": 1000.0}, "used_gpu_hours_24h": 12.4}
 
-    PER_PLAN_GPU_HOURS = 50.0
 
-    def v_submit(self, req: dict[str, Any]) -> dict[str, Any]:
-        """HPC's per-plan budget: over it, only a person's typed confirmation (at or above the estimate) submits."""
-        est = self.v_plan(req["request"])["plan"]["gpu_hours_estimate"]
-        confirm = req.get("confirm_gpu_hours")
-        if est is not None and est > self.PER_PLAN_GPU_HOURS and not (confirm is not None and confirm >= est):
-            raise RemoteErr("over_budget", f"this plan is estimated at {est:g} GPU-hours, over the per-plan limit of "
-                                           f"{self.PER_PLAN_GPU_HOURS:g} GPU-hours",
-                            {"kind": "per_plan", "estimate": est, "limit": self.PER_PLAN_GPU_HOURS})
-        return super().v_submit(req)
+def demo_check(hpc: FakeHPC, req: dict[str, Any]) -> dict[str, Any]:
+    """A few of `credit check`'s rules, with its finding shape (core fakes `check`: it needs torch)."""
+    text = req.get("yaml")
+    if text is None and req.get("config"):
+        text = Path(miles_credit().runs.resolve_in_scope(req["config"])).read_text()
+    findings: list[dict[str, Any]] = []
 
-    async def v_check(self, req: dict[str, Any]) -> dict[str, Any]:
-        """A few of `credit check`'s rules, with its finding shape, and a delay like the real one's torch import."""
-        await asyncio.sleep(2.0)
-        text = req.get("yaml")
-        if text is None and req.get("config"):
-            text = self._check_path(req["config"]).read_text()
-        findings: list[dict[str, Any]] = []
+    def add(severity: str, where: str, message: str, fix: str | None = None) -> None:
+        findings.append({"severity": severity, "where": where, "message": message, "fix": fix})
 
-        def add(severity: str, where: str, message: str, fix: str | None = None) -> None:
-            findings.append({"severity": severity, "where": where, "message": message, "fix": fix})
-
-        try:
-            conf = yaml.safe_load(text or "") or {}
-        except yaml.YAMLError as e:
-            add("error", "config", f"YAML failed to parse: {e}")
-            conf = {}
-        tr = conf.get("trainer") or {}
-        pbs = conf.get("pbs") or {}
-        par = (tr.get("parallelism") or {}).get("data")
-        if par is not None and par not in ("none", "ddp", "fsdp2"):
-            add("error", "trainer.parallelism.data", f"'{par}' is not a data parallelism.", "Use one of: none, ddp, fsdp2")
-        epochs, per_job = tr.get("epochs"), tr.get("num_epoch")
-        if isinstance(epochs, int) and isinstance(per_job, int) and per_job > epochs:
-            add("error", "trainer.num_epoch", f"num_epoch ({per_job}) is more than epochs ({epochs}).",
-                f"trainer.num_epoch: {epochs}")
-        wall_raw = pbs.get("walltime")
-        wall = str(wall_raw or "")
-        hours = None
-        if isinstance(wall_raw, int):  # PyYAML reads 12:00:00 as base-60 seconds
-            hours, wall = wall_raw / 3600, f"{wall_raw // 3600:02d}:{wall_raw % 3600 // 60:02d}:00"
-        elif wall.count(":") == 2:
-            hours = int(wall.split(":")[0]) + int(wall.split(":")[1]) / 60
-        if isinstance(per_job, int) and hours is not None:
-            if per_job * 1.15 > hours:
-                add("warning", "trainer.num_epoch", f"{per_job} epochs at about 1 h 9 min each won't fit in "
-                    f"walltime {wall}: the job would be killed mid-epoch.",
-                    f"trainer.num_epoch: {max(1, int(hours / 1.15))}")
-        if not tr.get("save_metric_vars"):
-            add("info", "trainer.save_metric_vars", "Per-variable metrics won't be written to training_log.csv.")
-        if (conf.get("data") or {}).get("forecast_len") == 0:
-            add("error", "data.forecast_len", "forecast_len 0 is a gen1 value; gen2 is 1-indexed.",
-                "data.forecast_len: 1")
-        return {"report": {"config": req.get("config"), "errors": sum(f["severity"] == "error" for f in findings),
-                           "warnings": sum(f["severity"] == "warning" for f in findings), "findings": findings},
-                "derived": {"n_jobs": -(-int(epochs) // int(per_job)) if isinstance(epochs, int) and
-                            isinstance(per_job, int) and per_job else None}}
-
-    def v_outputs(self, req: dict[str, Any]) -> dict[str, Any]:
-        rj = self.run_json(req["run_id"])
-        sl = Path(rj["save_loc"])
-
-        def entry(p: Path) -> dict[str, Any]:
-            st = p.stat()
-            return {"path": str(p), "size": st.st_size, "mtime": st.st_mtime}
-
-        cps = [entry(p) for p in sorted(sl.glob("*.pt"))]
-        fdir = sl / "forecasts"
-        files = [entry(p) for p in sorted(fdir.rglob("*.nc"))] if fdir.exists() else []
-        files += [entry(p) for p in sorted(sl.iterdir()) if p.is_file() and p.suffix in (".csv", ".yml", ".yaml")]
-        return {"checkpoints": cps, "forecast_dir": str(fdir) if fdir.exists() else None, "files": files,
-                "truncated": False}
+    try:
+        conf = yaml.safe_load(text or "") or {}
+    except yaml.YAMLError as e:
+        add("error", "config", f"YAML failed to parse: {e}")
+        conf = {}
+    tr = conf.get("trainer") or {}
+    pbs = conf.get("pbs") or {}
+    par = (tr.get("parallelism") or {}).get("data")
+    if par is not None and par not in ("none", "ddp", "fsdp2"):
+        add("error", "trainer.parallelism.data", f"'{par}' is not a data parallelism.", "Use one of: none, ddp, fsdp2")
+    epochs, per_job = tr.get("epochs"), tr.get("num_epoch")
+    if isinstance(epochs, int) and isinstance(per_job, int) and per_job > epochs:
+        add("error", "trainer.num_epoch", f"num_epoch ({per_job}) is more than epochs ({epochs}).",
+            f"trainer.num_epoch: {epochs}")
+    wall_raw = pbs.get("walltime")
+    wall = str(wall_raw or "")
+    hours = None
+    if isinstance(wall_raw, int):  # PyYAML reads 12:00:00 as base-60 seconds
+        hours, wall = wall_raw / 3600, f"{wall_raw // 3600:02d}:{wall_raw % 3600 // 60:02d}:00"
+    elif wall.count(":") == 2:
+        hours = int(wall.split(":")[0]) + int(wall.split(":")[1]) / 60
+    if isinstance(per_job, int) and hours is not None:
+        if per_job * 1.15 > hours:
+            add("warning", "trainer.num_epoch", f"{per_job} epochs at about 1 h 9 min each won't fit in "
+                f"walltime {wall}: the job would be killed mid-epoch.",
+                f"trainer.num_epoch: {max(1, int(hours / 1.15))}")
+    if not tr.get("save_metric_vars"):
+        add("info", "trainer.save_metric_vars", "Per-variable metrics won't be written to training_log.csv.")
+    if (conf.get("data") or {}).get("forecast_len") == 0:
+        add("error", "data.forecast_len", "forecast_len 0 is a gen1 value; gen2 is 1-indexed.",
+            "data.forecast_len: 1")
+    return {"report": {"config": req.get("config"), "errors": sum(f["severity"] == "error" for f in findings),
+                       "warnings": sum(f["severity"] == "warning" for f in findings), "findings": findings},
+            "derived": {"n_jobs": -(-int(epochs) // int(per_job)) if isinstance(epochs, int) and
+                        isinstance(per_job, int) and per_job else None}}
 
 
 def config_yaml(save_loc: Path, name: str, model: str, epochs: int, num_epoch: int, walltime: str,
@@ -341,7 +309,7 @@ class TrainerSim:
     """Writes what a CREDIT gen2 trainer with an EventSink writes: progress, per-variable values, tqdm frames,
     epoch rows in training_log.csv, checkpoints and a stop event."""
 
-    def __init__(self, hpc: DemoHPC, run_id: str, batches: int, seed: int, base_loss: float = 0.32):
+    def __init__(self, hpc: FakeHPC, run_id: str, batches: int, seed: int, base_loss: float = 0.32):
         self.hpc = hpc
         self.run_id = run_id
         self.batches = batches
@@ -493,7 +461,7 @@ def _mmss(s: float) -> str:
 # ---------------------------------------------------------------------------
 
 
-def build(hpc: DemoHPC) -> dict[str, Any]:
+def build(hpc: FakeHPC) -> dict[str, Any]:
     """Write every scenario into the fake HPC. Returns what the live loop needs."""
     clock: LiveClock = hpc.clock  # type: ignore[assignment]
     scratch = hpc.home / "scratch"
@@ -598,17 +566,15 @@ def build(hpc: DemoHPC) -> dict[str, Any]:
     return {"live": live, "wx": wx, "hrrr": hrrr}
 
 
-def build_derecho(hpc: DemoHPC) -> None:
+def build_derecho(hpc: FakeHPC) -> None:
     """One finished experiment on derecho, visible once you Connect."""
     clock: LiveClock = hpc.clock  # type: ignore[assignment]
     clock.offset = timedelta(days=-3)
     sl = hpc.home / "scratch" / "stormer_1deg_ablation"
     sl.mkdir(parents=True, exist_ok=True)
     (sl / "config.yml").write_text(config_yaml(sl, "stormer_1deg_ablation", "stormer", 8, 8, "12:00:00", "derecho"))
-    rid = hpc.create_run(name="stormer_1deg_ablation", jobs=1, epochs_total=8, epochs_per_job=8, save_loc=str(sl))
-    rj = hpc.run_json(rid)
-    rj["target"].update(cluster="derecho", queue="main", account="NAML0001")
-    hpc._write_run_json(rid, rj)
+    rid = hpc.create_run(name="stormer_1deg_ablation", jobs=1, epochs_total=8, epochs_per_job=8, save_loc=str(sl),
+                         target={"cluster": "derecho", "server": "desched1", "queue": "main", "account": "NAML0001"})
     sim = TrainerSim(hpc, rid, batches=500, seed=9, base_loss=0.35)
     sim.start_job(1, "dec0412")
     sim.history(8, 2400)
@@ -679,15 +645,15 @@ def main() -> None:
     root.mkdir(parents=True, exist_ok=True)
     home = root / "studio-home"
     clock = LiveClock()
-    hpc = DemoHPC(root / "casper", clock=clock)  # type: ignore[arg-type]
-    hpc.system = "casper"
-    derecho = DemoHPC(root / "derecho", clock=clock)  # type: ignore[arg-type]
+    hpc = demo_hpc(root / "casper", clock, "casper-login1")
+    derecho = demo_hpc(root / "derecho", clock, "derecho5")
     built: dict[str, Any] = {}
     if args.offline:
         hpc.online = False
     else:
         built = build(hpc)
         build_derecho(derecho)
+    hpc.policy = derecho.policy = BUDGETS  # set after the history, so the seeded GPU-hours fall in the last 24 h
 
     session = FakeLoginSession("derecho", derecho)
     service = Service(home=home, transports={

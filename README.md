@@ -24,7 +24,9 @@ npm run fake-studio
 ```
 
 Open the link `fake-studio` prints. It runs the real studio app and service against a scripted fake HPC
-([`dev/fake_studio.py`](dev/fake_studio.py)), so nothing touches a real host:
+([`dev/fake_studio.py`](dev/fake_studio.py)), so nothing touches a real host. The fake HPC (credit-mcp's
+`core/fake.py`) answers with the real `credit.remote` verbs run in-process, so it needs the miles-credit checkout at
+`../miles-credit` (or miles-credit installed in credit-mcp's venv):
 
 - **casper** (connected) has five experiments, one of each kind of state: training live (epochs advance every
   40 s), queued, stopped at walltime, failed with CUDA OOM, and trained-then-rolled-out.
@@ -32,7 +34,9 @@ Open the link `fake-studio` prints. It runs the real studio app and service agai
   appears once you're in.
 - Claude has asked for two things on `hrrr_conus_unet`: a resume and a config edit. They wait in Approvals, and
   the tool calls that led to them are in Activity.
-- Configs are gen2-shaped, with an anchor and flow lists. The fake `check` takes 2 s and flags, among other things,
+- Both hosts have GPU-hour budgets in their `remote.yaml` (50 per plan, 1000 a day), enforced by the real `submit`:
+  approving the resume asks for typed GPU-hours.
+- Configs are gen2-shaped, with an anchor and flow lists. The fake `check` (the real one needs torch) takes 2 s and flags, among other things,
   `trainer.num_epoch` too large for the walltime. To see a refused save, edit a config under `.fake-studio/` by hand
   while the GUI has unsaved edits to it.
 
