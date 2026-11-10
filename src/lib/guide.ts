@@ -1,4 +1,4 @@
-// Claude's guide, the pure part (DESIGN §5.10, CONTRACTS Amendment 11): where a step's element lives, whether it's
+// Claude's guide, the pure part (DESIGN §5.10, CONTRACTS "Guides"): where a step's element lives, whether it's
 // on the page the person has open, and how to name it. components/GuideHalo.tsx draws it; state/guide.ts pops it.
 
 import type { GuideStep } from '../api/types.gen';

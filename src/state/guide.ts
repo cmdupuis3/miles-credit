@@ -1,5 +1,5 @@
-// Claude's guide in the page (DESIGN §5.10, Amendment 11): the stack of things to click, top first. The studio holds
-// it; this mirrors it from the event stream, and pops the top when the person clicks (or tabs) into its element.
+// Claude's guide in the page (DESIGN §5.10, CONTRACTS "Guides"): the stack of things to click, top first. The studio
+// holds it; this mirrors it from the event stream, and pops the top when the person clicks (or tabs) into its element.
 
 import { signal } from '@preact/signals';
 import { api } from '../api/client';

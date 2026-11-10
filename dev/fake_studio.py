@@ -271,8 +271,8 @@ pbs:
 
 
 class FakeLoginSession(FakeTransport):
-    """Stands in for the studio's in-process SSH session (CONTRACTS A7.2): a host key to confirm on first contact, then
-    a password prompt and a Duo prompt. Any answer works; nothing is kept."""
+    """Stands in for the studio's in-process SSH session (CONTRACTS "Logging in to an inproc host"): a host key to
+    confirm on first contact, then a password prompt and a Duo prompt. Any answer works; nothing is kept."""
 
     kind = "inproc"
 

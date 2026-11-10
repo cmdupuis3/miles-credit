@@ -19,7 +19,7 @@ export interface ReadMark {
   tail: string | null;
 }
 
-/** A `log.appended` event's data: the text, and the byte range of the file it came from (CONTRACTS amendment 8). */
+/** A `log.appended` event's data: the text, and the byte range of the file it came from (CONTRACTS "Log offsets"). */
 export interface Append {
   text: string;
   path?: unknown;

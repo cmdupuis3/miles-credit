@@ -1,7 +1,7 @@
 // Numbers, times and paths, formatted the same way everywhere.
 
-/** A number from the API. Floats may arrive as "NaN" / "Infinity" / "-Infinity" (CONTRACTS A1.15); CSV cells may be
- * numeric strings or empty. */
+/** A number from the API. Floats may arrive as "NaN" / "Infinity" / "-Infinity" (CONTRACTS "Conventions"); CSV cells
+ * may be numeric strings or empty. */
 export function toNum(v: unknown): number | null {
   if (typeof v === 'number') return v;
   if (typeof v !== 'string') return null;

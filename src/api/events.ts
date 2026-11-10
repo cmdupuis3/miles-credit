@@ -1,6 +1,6 @@
-// `GET /events`: the studio's SSE stream of LocalEvents (CONTRACTS §6.3). The browser's EventSource reconnects on its
-// own and replays from Last-Event-ID; when the stream closes for good (the studio restarted, the session ended) this
-// reopens it from the last seq seen, so nothing is missed or repeated.
+// `GET /events`: the studio's SSE stream of LocalEvents (CONTRACTS "Local events"). The browser's EventSource
+// reconnects on its own and replays from Last-Event-ID; when the stream closes for good (the studio restarted, the
+// session ended) this reopens it from the last seq seen, so nothing is missed or repeated.
 
 import { withQuery } from './client';
 import type { LocalEvent } from './types.gen';

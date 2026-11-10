@@ -1,5 +1,6 @@
-// The Connect dialog (DESIGN §5.1, CONTRACTS A7.2): the host-key fingerprint on first contact, then the password and
-// Duo prompts relayed one by one. Nothing is stored: answers are read from the form, sent, and the inputs cleared.
+// The Connect dialog (DESIGN §5.1, CONTRACTS "Logging in to an inproc host"): the host-key fingerprint on first
+// contact, then the password and Duo prompts relayed one by one. Nothing is stored: answers are read from the form,
+// sent, and the inputs cleared.
 
 import type { JSX, TargetedEvent } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
