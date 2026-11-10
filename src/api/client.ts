@@ -1,9 +1,8 @@
 // The typed JSON client for credit-studio's /api (credit_mcp/faces/http_app.py). Same origin, session cookie only:
 // the page never sees the bearer token, and never puts a session or token in a URL (DESIGN §6).
 
-import type { ApiErrorBody, Approval, LoginStep, RemoteFile } from './extra';
 import type {
-  ActivityPage, ActivityRequest, FocusRequest, GuidePopRequest, GuideState,
+  ActivityPage, ApiErrorBody, Approval, LoginStep, RemoteFile, ActivityRequest, FocusRequest, GuidePopRequest, GuideState,
   CancelRequest, CancelResult, CheckRequest, ConvertRequest, CopyTemplateRequest, CheckResult, ConfigText, ConnectionStatus, DecideRequest, Diagnosis,
   EditRequest, EditResult, EventPage, HostInfo, Listing, Logs, Metrics, Outputs, Plan, PlanRequest, ResumeRequest,
   RunSnapshot, StartRequest, SyncReport, SyncRequest,

@@ -1,5 +1,5 @@
 // One run's live events, for the Monitor. Subscribing with `runs=<id>` is also what asks the studio to keep that run's
-// follow channel open (ServiceAPI.subscribe), so points arrive about the emit interval + 1-2 s after the trainer
+// follow channel open (Service.subscribe), so points arrive about the emit interval + 1-2 s after the trainer
 // writes them (credit-mcp DESIGN §5.5).
 
 import { signal, type Signal } from '@preact/signals';

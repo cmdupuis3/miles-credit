@@ -1,8 +1,8 @@
 // The budget line shown with every plan (DESIGN §5.7). Budgets are enforced by `submit` on HPC; this only says
 // where a plan stands, so the person sees it before HPC refuses.
 
-import type { HostPolicy } from '../api/extra';
 import { amount } from './format';
+import type { HostPolicy } from '../api/types.gen';
 
 export interface BudgetLine {
   text: string;

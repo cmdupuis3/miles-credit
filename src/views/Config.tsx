@@ -10,8 +10,7 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { api, ApiError, errorText } from '../api/client';
-import type { Approval } from '../api/extra';
-import type { CheckResult, ConfigText, EditOp, Finding, RunSnapshot } from '../api/types.gen';
+import type { Approval, CheckResult, ConfigText, EditOp, Finding, RunSnapshot } from '../api/types.gen';
 import { DiffView } from '../components/DiffView';
 import { Cli, ErrorNote, Spinner, toast } from '../components/ui';
 import { displayValue, FORMS, parseInput, type FieldSpec } from '../lib/configforms';

@@ -4,8 +4,7 @@
 // that share a `save_loc`. Configs with no run yet, and stages that need file probes (the scaler file, scores), can't be
 // seen from here; the stage notes say what each one was judged from.
 
-import type { Approval } from '../api/extra';
-import type { RunSnapshot, RunState } from '../api/types.gen';
+import type { Approval, RunSnapshot, RunState } from '../api/types.gen';
 import { basename, parseTime } from './format';
 
 export type Tone = 'run' | 'queue' | 'fail' | 'done' | 'todo';

@@ -3,8 +3,7 @@
 
 import { useEffect, useState } from 'preact/hooks';
 import { api, ApiError } from '../api/client';
-import type { RemoteFile } from '../api/extra';
-import type { Listing, Outputs, RunSnapshot } from '../api/types.gen';
+import type { Listing, Outputs, RemoteFile, RunSnapshot } from '../api/types.gen';
 import { Cli, Dialog, ErrorNote, Spinner } from '../components/ui';
 import type { Experiment } from '../lib/experiments';
 import { bytes, dateTime, relTo, shq } from '../lib/format';

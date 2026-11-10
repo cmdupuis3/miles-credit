@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Approval } from '../api/extra';
-import type { RunSnapshot } from '../api/types.gen';
+import type { Approval, RunSnapshot } from '../api/types.gen';
 import { budgetLine, confirmAmount, isPerPlanRefusal } from './budget';
 import { editablePath, groupExperiments, runLabel, stages, toneOf } from './experiments';
 import { ago, duration, parseHms, sig, shq, toNum, utcTime } from './format';

@@ -5,15 +5,14 @@
 import { batch, computed, effect, signal } from '@preact/signals';
 import { api, ApiError, setUnauthorizedHandler } from '../api/client';
 import { openStream, type StreamStatus } from '../api/events';
-import type { Approval, Hello } from '../api/extra';
-import type { ConnectionStatus, HostInfo, LocalEvent, RunSnapshot } from '../api/types.gen';
+import type { Approval, ConnectionStatus, HostInfo, LocalEvent, RemoteHello, RunSnapshot } from '../api/types.gen';
 import { groupExperiments, type Experiment } from '../lib/experiments';
 import { parseTime } from '../lib/format';
 
 export interface HostView extends ConnectionStatus {
   transport: HostInfo['transport'] | null;
   isDefault: boolean;
-  hello: Hello | null;
+  hello: RemoteHello | null;
 }
 
 export const loggedOut = signal(false);
@@ -71,7 +70,7 @@ export async function loadHosts(): Promise<void> {
       ...c,
       transport: byName.get(c.host)?.transport ?? null,
       isDefault: byName.get(c.host)?.default ?? false,
-      hello: (c.remote as Hello | null) ?? null,
+      hello: (c.remote as RemoteHello | null) ?? null,
     }));
     hostsLoaded.value = true;
   } catch (e) {

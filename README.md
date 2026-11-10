@@ -48,7 +48,7 @@ state and casper unreachable, to see the stale states.
 | `npm run build` | Type-check, then build into credit-mcp's `static/gui/`. The studio serves the new build on the next page load. |
 | `npm test` | Unit tests (vitest) for the logic in `src/lib/`. |
 | `npm run typecheck` | `tsc --noEmit`. |
-| `npm run gen-types` | Regenerate `src/api/types.gen.ts` from credit-mcp's Pydantic models. |
+| `npm run gen-types` | Regenerate `src/api/types.gen.ts` from credit-mcp's Pydantic models (`credit-mcp/scripts/gen_ts.py`). |
 | `npm run check-types` | Fail if `types.gen.ts` is out of date with the models. |
 
 `npm run dev` hasn't been tried end to end yet; the build served by the fake studio has.
@@ -57,7 +57,7 @@ state and casper unreachable, to see the stale states.
 
 ```
 src/
-  api/        types.gen.ts (generated), extra.ts (dict-shaped responses), client.ts, events.ts (SSE)
+  api/        types.gen.ts (generated), client.ts, events.ts (SSE)
   lib/        pure logic, unit-tested: experiments and stages, metrics columns, formatting, routing, budgets
   state/      signals: the run list, hosts, approvals, the app-wide stream; per-run feeds; config drafts
   components/ top bar, rail, Connect dialog, plan view, shared bits
@@ -65,7 +65,6 @@ src/
   charts/     a uPlot wrapper themed from the CSS tokens
   styles/     base.css (the sketch's CSS, tokenized) and gui.css (what the GUI adds)
 dev/          fake_studio.py
-scripts/      gen_types.py
 ```
 
 ## Rules the code keeps (DESIGN §2, §6)

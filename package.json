@@ -12,8 +12,8 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "gen-types": "../credit-mcp/.venv/bin/python scripts/gen_types.py",
-    "check-types": "../credit-mcp/.venv/bin/python scripts/gen_types.py --check",
+    "gen-types": "cd ../credit-mcp && .venv/bin/python scripts/gen_ts.py",
+    "check-types": "cd ../credit-mcp && .venv/bin/python scripts/gen_ts.py --check",
     "fake-studio": "../credit-mcp/.venv/bin/python dev/fake_studio.py"
   },
   "dependencies": {

@@ -1,8 +1,7 @@
 // A plan, as HPC built it (the `plan` verb writes nothing): where, resources, chain, GPU-hours against the budget,
 // warnings, each job's script, and the CLI. Used by Resume, Launch and start_run approvals.
 
-import type { HostPolicy } from '../api/extra';
-import type { Plan } from '../api/types.gen';
+import type { HostPolicy, Plan } from '../api/types.gen';
 import { budgetLine } from '../lib/budget';
 import { amount, toNum } from '../lib/format';
 import { hosts } from '../state/store';

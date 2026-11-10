@@ -4,9 +4,9 @@
 import type { JSX, TargetedEvent } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, errorText } from '../api/client';
-import type { LoginStep } from '../api/extra';
 import { loadHosts, syncNow } from '../state/store';
 import { Dialog, Spinner } from './ui';
+import type { LoginStep } from '../api/types.gen';
 
 type Phase =
   | { kind: 'starting' }

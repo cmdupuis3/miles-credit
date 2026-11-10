@@ -4,7 +4,6 @@
 
 import { useState } from 'preact/hooks';
 import { api, errorText } from '../api/client';
-import type { Approval } from '../api/extra';
 import { PlanView, budgetLine, policyOf } from '../components/PlanView';
 import { TypedConfirm } from '../components/SubmitConfirm';
 import { confirmAmount, isPerPlanRefusal } from '../lib/budget';
@@ -16,6 +15,7 @@ import {
 } from '../state/store';
 import { href } from '../lib/router';
 import { groupExperiments } from '../lib/experiments';
+import type { Approval } from '../api/types.gen';
 
 function who(a: Approval): string {
   const r = a.requested_by ?? 'unknown';
