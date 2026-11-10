@@ -186,6 +186,27 @@ async def test_plan_then_start(studio, world, hpc) -> None:
     assert len(submitted(hpc)) == 1
 
 
+async def test_plan_run_text_warns_when_over_budget(studio, world, hpc) -> None:
+    hpc.policy = {"budgets": {"max_gpu_hours_per_plan": 4.0, "max_gpu_hours_per_day": 10.0},
+                  "used_gpu_hours_24h": 5.0}
+    await studio.engine_().ensure_hello("fake", force=True)  # hello is cached
+    async with Client(build_server(studio)) as c:
+        plan = await _plan(c, world)  # 8 GPU-hours: over both limits
+        assert plan["budget"]["over_plan"] and plan["budget"]["over_day"]
+        r = await c.call_tool("plan_run", {"kind": "train", "config": world.cfg, "cluster": "derecho",
+                                           "options": {"chain": 2}})
+    text = r.content[0].text
+    assert "per-plan limit of 4 GPU-hours" in text and "daily limit of 10" in text and "OVER BUDGET" in text
+    hpc.policy["budgets"] = {"max_gpu_hours_per_plan": 50.0}
+    await studio.engine_().ensure_hello("fake", force=True)
+    async with Client(build_server(studio)) as c:
+        r = await c.call_tool("plan_run", {"kind": "train", "config": world.cfg, "cluster": "derecho",
+                                           "options": {"chain": 2}})
+    assert "OVER BUDGET" not in r.content[0].text
+    assert r.structured_content["budget"] == {"per_plan": 50.0, "per_day": None, "used_24h": 5.0,
+                                              "over_plan": False, "over_day": False}
+
+
 async def test_resume_shows_parent(studio, hpc) -> None:
     rid = hpc.create_run(jobs=1, epochs_total=4, epochs_per_job=2)
     hpc.start_job(rid, 1)

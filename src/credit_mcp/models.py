@@ -103,6 +103,18 @@ class PlanJob(_Model):
     depends_on_index: int | None = None
 
 
+class PlanBudget(_Model):
+    """Where a plan stands against the host's GPU-hour budgets (`hello.policy`), worked out when it was planned.
+
+    HPC enforces the budgets at submit; this is so Claude and CREDIT Studio say the same thing before it refuses."""
+
+    per_plan: float | None = Field(None, description="max_gpu_hours_per_plan; null: no per-plan limit.")
+    per_day: float | None = Field(None, description="max_gpu_hours_per_day; null: no daily limit.")
+    used_24h: float | None = Field(None, description="GPU-hours submitted on the host in the last 24 hours.")
+    over_plan: bool = Field(False, description="The estimate is over per_plan: a person must type the GPU-hours.")
+    over_day: bool = Field(False, description="used_24h + the estimate is over per_day: HPC will refuse the submit.")
+
+
 class Plan(_Model):
     plan_id: str
     host: str
@@ -125,6 +137,7 @@ class Plan(_Model):
     scripts_sha256: list[str] = Field(default_factory=list)
     log_dir: str | None = None
     parent_run_id: str | None = None
+    budget: PlanBudget | None = Field(None, description="Null when the host's budget policy is unknown.")
 
 
 # ---------------------------------------------------------------------------
@@ -533,7 +546,6 @@ class ApprovalSummary(_Sparse):
     title: str | None = None
     plan: Plan | None = Field(None, description="start_run")
     gpu_hours: float | None = None
-    budgets: Budgets | None = None
     diff: str | None = Field(None, description="edit_config, create_config")
     run_id: str | None = Field(None, description="cancel_run")
     jobs: list[str] | None = Field(None, description="cancel_run: the run's live jobs when the card was built")

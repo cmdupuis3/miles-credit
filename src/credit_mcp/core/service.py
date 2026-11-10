@@ -64,6 +64,7 @@ from ..models import (
     OutputFile,
     Outputs,
     Plan,
+    PlanBudget,
     RunKind,
     RunSnapshot,
     StudioContext,
@@ -755,7 +756,28 @@ class Service:
         opts = dict(options or {})
         opts.pop("created_by", None)  # A1.2: created_by only goes to submit
         remote_plan = await self._remote(h).plan(kind, config, scheduler, cluster, opts)
-        return self.planner_().store(h, remote_plan)
+        plan = self.planner_().store(h, remote_plan)
+        plan.budget = await self._plan_budget(h, plan.gpu_hours_estimate)
+        return plan
+
+    async def _plan_budget(self, h: str, estimate: float | None) -> PlanBudget | None:
+        """The plan's standing against ``hello.policy`` budgets (best effort: None without a policy)."""
+        try:
+            pol = (await self.engine_().ensure_hello(h)).get("policy")
+        except Exception:
+            return None
+        if not isinstance(pol, dict):
+            return None
+        b = pol.get("budgets") or {}
+
+        def num(v: Any) -> float | None:
+            return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+        per_plan, per_day = num(b.get("max_gpu_hours_per_plan")), num(b.get("max_gpu_hours_per_day"))
+        used, est = num(pol.get("used_gpu_hours_24h")), num(estimate)
+        return PlanBudget(per_plan=per_plan, per_day=per_day, used_24h=used,
+                          over_plan=est is not None and per_plan is not None and est > per_plan,
+                          over_day=est is not None and per_day is not None and (used or 0.0) + est > per_day)  # fmt: skip
 
     async def start_run(self, plan_id: str, created_by: str = "mcp", confirm_gpu_hours: float | None = None,
                         pinned: dict[str, Any] | None = None) -> RunSnapshot:  # fmt: skip
@@ -969,16 +991,13 @@ class Service:
             tgt = plan.target or {}
             where = "/".join(str(tgt[k]) for k in ("cluster", "queue") if tgt.get(k)) or h
             gpu = plan.gpu_hours_estimate
-            budgets = None
-            with contextlib.suppress(Exception):
-                budgets = ((await self.engine_().ensure_hello(h)).get("policy") or {}).get("budgets")
+            plan.budget = await self._plan_budget(h, gpu)
             n = len(plan.jobs)
             title = (f"Submit {n} job{'s' if n != 1 else ''}" + (f", ~{gpu:g} GPU-hours" if gpu is not None else "")
                      + f", to {where}" + (f" (account {tgt['account']})" if tgt.get("account") else ""))  # fmt: skip
             pin = {"request": remote_plan.get("request"), "scripts_sha256": hashes,
                    "config_sha256": remote_plan.get("config_sha256")}  # fmt: skip
-            return {"title": title, "plan": plan.model_dump(mode="json"), "gpu_hours": gpu, "budgets": budgets,
-                    "pin": pin}  # fmt: skip
+            return {"title": title, "plan": plan.model_dump(mode="json"), "gpu_hours": gpu, "pin": pin}
         if action == "cancel_run":
             snap = self._snapshot(str(args["run_id"]))
             jobs = [j.job_id for j in snap.jobs if j.state in ("queued", "held", "running", "unknown")]
@@ -1082,7 +1101,7 @@ class Service:
             res = await getattr(self, a["action"])(**kwargs)
         except ServiceError as e:
             err = {"code": e.code, "message": e.message, "fix": e.fix, "data": _jsonable(e.data)}
-            per_plan = e.code == "over_budget" and (e.data.get("kind") == "per_plan" or "per-plan limit" in e.message)
+            per_plan = e.code == "over_budget" and e.data.get("kind") == "per_plan"
             # Only the per-plan limit takes a typed confirmation; the person can try again with it.
             a.update(state="pending" if per_plan and confirm_gpu_hours is None else "failed", error=err)
         else:

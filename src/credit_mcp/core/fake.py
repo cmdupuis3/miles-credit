@@ -10,8 +10,8 @@ tmp dir, a fake scheduler, and a fake clock; ``FakeTransport`` plugs it into cor
     hpc.start_job(run_id, 1); hpc.train_epoch(run_id, 1, epoch=0)
     snap = await svc.get_run(run_id, max_age_s=0)
 
-Test knobs: ``online``, ``needs_login``, ``fail[verb] = (code, message)``, ``calls`` (verb log), ``drop_streams()``,
-``stall_streams()``.
+Test knobs: ``online``, ``needs_login``, ``fail[verb] = (code, message[, data])``, ``policy`` (``hello.policy``, e.g.
+budgets), ``calls`` (verb log), ``drop_streams()``, ``stall_streams()``.
 """
 
 from __future__ import annotations
@@ -72,10 +72,11 @@ def _sha(b: bytes) -> str:
 
 
 class RemoteErr(Exception):
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, data: dict[str, Any] | None = None):
         super().__init__(message)
         self.code = code
         self.message = message
+        self.data = data
 
 
 class FakeHPC:
@@ -92,7 +93,8 @@ class FakeHPC:
         self.jobs: dict[str, dict[str, Any]] = {}
         self.online = True
         self.needs_login = False
-        self.fail: dict[str, tuple[str, str]] = {}
+        self.fail: dict[str, tuple[Any, ...]] = {}
+        self.policy: dict[str, Any] | None = None
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.csv_settle_s = 0.0
         self.max_bytes_default = 4 * 1024 * 1024
@@ -378,8 +380,8 @@ class FakeHPC:
         request = request or {}
         self.calls.append((verb, request))
         if verb in self.fail:
-            code, msg = self.fail[verb]
-            return {"ok": False, "protocol": 1, "error": {"code": code, "message": msg, "fix": None}}
+            code, msg, data = (*self.fail[verb], None)[:3]
+            return {"ok": False, "protocol": 1, "error": {"code": code, "message": msg, "fix": None, "data": data}}
         fn = getattr(self, f"v_{verb}", None)
         if fn is None:
             return {"ok": False, "protocol": 1, "error": {"code": "bad_request", "message": f"unknown verb {verb}",
@@ -389,13 +391,15 @@ class FakeHPC:
             if asyncio.iscoroutine(res):
                 res = await res
         except RemoteErr as e:
-            return {"ok": False, "protocol": 1, "error": {"code": e.code, "message": e.message, "fix": None}}
+            return {"ok": False, "protocol": 1, "error": {"code": e.code, "message": e.message, "fix": None,
+                                                          "data": e.data}}  # fmt: skip
         return json.loads(_dumps({"ok": True, "protocol": 1, "result": res}))
 
     def v_hello(self, req: dict[str, Any]) -> dict[str, Any]:
         return {"protocol": 1, "credit_version": "fake", "python": "3.12", "host": "fakehost", "user": self.user,
                 "system": self.system, "schedulers": {"pbs": True, "slurm": False}, "pbs_bin": "/opt/pbs/bin",
-                "credit_home": str(self.credit_home), "allowed_roots": [str(self.home)], "repo_root": None}  # fmt: skip
+                "credit_home": str(self.credit_home), "allowed_roots": [str(self.home)], "repo_root": None,
+                **({"policy": self.policy} if self.policy is not None else {})}  # fmt: skip
 
     # ---- sync / deltas
     def v_sync(self, req: dict[str, Any]) -> dict[str, Any]:

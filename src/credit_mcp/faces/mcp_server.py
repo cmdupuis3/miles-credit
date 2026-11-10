@@ -325,6 +325,14 @@ def plan_summary(p: Plan) -> str:
         parts.append(f"Trains {p.epochs_total} epochs, {p.epochs_per_job} per job.")
     if p.gpu_hours_estimate is not None:
         parts.append(f"Estimated cost: {p.gpu_hours_estimate:.0f} GPU-hours.")
+    b = p.budget
+    if b and b.over_plan:
+        parts.append(f"OVER BUDGET: the estimate is over the host's per-plan limit of {b.per_plan:g} GPU-hours, so "
+                     "the user must confirm the GPU-hours by typing them in CREDIT Studio; tell them before start_run.")
+    if b and b.over_day:
+        parts.append(f"OVER BUDGET: with the {b.used_24h or 0:g} GPU-hours submitted in the last 24 hours this plan "
+                     f"exceeds the host's daily limit of {b.per_day:g}; HPC will refuse start_run (the daily limit has "
+                     "no override). Tell the user, and plan a smaller run or wait.")
     if p.warnings:
         parts.append("Warnings: " + "; ".join(p.warnings) + ".")
     parts.append(f"CLI equivalent: `{p.cli}`. Nothing has been submitted. Show this plan to the user and call "

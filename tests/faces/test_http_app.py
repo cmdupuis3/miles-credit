@@ -165,6 +165,14 @@ def test_api_errors(client: TestClient, world, hpc) -> None:
     assert r.json()["error"]["data"]["login_command"].startswith("ssh ")
 
 
+def test_api_plan_error_names_the_field(client: TestClient, world, hpc) -> None:
+    hpc.fail["plan"] = ("config_error", "options.walltime must be a pbs walltime ([[HH:]MM:]SS), not '12h'",
+                        {"field": "walltime"})  # as credit.remote sends it
+    r = client.post("/api/plans", json={"kind": "train", "config": world.cfg, "options": {"walltime": "12h"}},
+                    headers=AUTH)
+    assert r.status_code == 422 and r.json()["error"]["data"]["field"] == "walltime"
+
+
 def test_api_plan_start(client: TestClient, world, hpc) -> None:
     plan = client.post("/api/plans", json={"kind": "train", "config": world.cfg, "options": {"gpus": 4}},
                        headers=AUTH).json()

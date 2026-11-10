@@ -56,7 +56,8 @@ async def test_reject_and_expire(studio, hpc):
 async def test_over_budget_reopens_for_typed_gpu_hours(studio, hpc):
     plan = await _plan(studio, hpc)
     a = await studio.request_approval("start_run", {"plan_id": plan.plan_id})
-    hpc.fail["submit"] = ("over_budget", "this plan is estimated at 8 GPU-hours, over the per-plan limit of 4")
+    hpc.fail["submit"] = ("over_budget", "this plan is estimated at 8 GPU-hours, over the per-plan limit of 4",
+                          {"kind": "per_plan", "estimate": 8.0, "limit": 4.0})
     # (the daily limit has no override, so that refusal fails the approval instead; see below)
     res = await studio.decide_approval(a["approval_id"], True)
     assert res["state"] == "pending" and res["error"]["code"] == "over_budget"  # back to the person
@@ -135,9 +136,31 @@ async def test_only_the_per_plan_refusal_waits_for_typed_gpu_hours(studio, hpc):
     plan = await _plan(studio, hpc)
     a = await studio.request_approval("start_run", {"plan_id": plan.plan_id})
     hpc.fail["submit"] = ("over_budget", "this submit adds 8 GPU-hours to the 100 submitted in the last 24 hours, "
-                                         "over the daily limit of 50 GPU-hours")
+                                         "over the daily limit of 50 GPU-hours", {"kind": "per_day"})
     res = await studio.decide_approval(a["approval_id"], True)
     assert res["state"] == "failed" and res["error"]["code"] == "over_budget"
+
+
+async def test_a_per_plan_refusal_is_known_by_its_kind_not_its_message(studio, hpc):
+    plan = await _plan(studio, hpc)
+    a = await studio.request_approval("start_run", {"plan_id": plan.plan_id})
+    hpc.fail["submit"] = ("over_budget", "over the per-plan limit of 4")  # no data.kind
+    res = await studio.decide_approval(a["approval_id"], True)
+    assert res["state"] == "failed"
+
+
+async def test_plan_budget_is_none_without_a_policy(studio, hpc):
+    assert (await _plan(studio, hpc)).budget is None  # the fake's hello has no policy by default
+
+
+async def test_the_approval_card_carries_the_plans_budget(studio, hpc):
+    hpc.policy = {"budgets": {"max_gpu_hours_per_plan": 4.0, "max_gpu_hours_per_day": 100.0},
+                  "used_gpu_hours_24h": 10.0}
+    plan = await _plan(studio, hpc)  # 2 jobs, 8 GPU-hours in the fake
+    a = await studio.request_approval("start_run", {"plan_id": plan.plan_id})
+    assert "budgets" not in a["summary"]
+    assert a["summary"]["plan"]["budget"] == {"per_plan": 4.0, "per_day": 100.0, "used_24h": 10.0,
+                                              "over_plan": True, "over_day": False}
 
 
 async def test_a_non_studio_process_must_ask_the_studio(svc, hpc):
