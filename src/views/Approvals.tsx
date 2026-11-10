@@ -4,9 +4,9 @@
 
 import { useState } from 'preact/hooks';
 import { api, errorText } from '../api/client';
-import { PlanView, budgetLine, policyOf } from '../components/PlanView';
+import { PlanView } from '../components/PlanView';
 import { TypedConfirm } from '../components/SubmitConfirm';
-import { confirmAmount, isPerPlanRefusal } from '../lib/budget';
+import { budgetLine, confirmAmount, isPerPlanRefusal } from '../lib/budget';
 import { DiffView } from '../components/DiffView';
 import { Cli, ErrorNote, toast } from '../components/ui';
 import { ago, amount, dateTime, relative, toNum } from '../lib/format';
@@ -32,7 +32,7 @@ function ApprovalCard({ a }: { a: Approval }) {
   const s = a.summary ?? {};
   const plan = s.plan ?? null;
   const gpu = toNum(s.gpu_hours ?? plan?.gpu_hours_estimate ?? null);
-  const b = budgetLine(gpu, s.budgets, policyOf(a.host)?.used_gpu_hours_24h);
+  const b = plan ? budgetLine(plan) : null;
   const want = gpu !== null && Number.isFinite(gpu) ? confirmAmount(gpu) : null;
   const needsTyped = plan !== null && want !== null && (isPerPlanRefusal(a.error) || Boolean(b?.overPlan));
   const [typed, setTyped] = useState('');
@@ -84,7 +84,7 @@ function ApprovalCard({ a }: { a: Approval }) {
         <code class="faint">{a.approval_id}</code>
       </div>
 
-      {plan ? <PlanView plan={plan} budgets={s.budgets ?? null} /> : null}
+      {plan ? <PlanView plan={plan} /> : null}
       {s.diff ? <DiffView diff={s.diff} /> : null}
       {a.action === 'cancel_run' ? (
         <div class="col">

@@ -77,7 +77,6 @@ export interface ApprovalSummary {
   /** start_run */
   plan?: Plan | null;
   gpu_hours?: number | null;
-  budgets?: Budgets | null;
   /** edit_config, create_config */
   diff?: string | null;
   /** cancel_run */
@@ -388,6 +387,22 @@ export interface Plan {
   scripts_sha256: string[];
   log_dir: string | null;
   parent_run_id: string | null;
+  /** Null when the host's budget policy is unknown. */
+  budget: PlanBudget | null;
+}
+
+/** Where a plan stands against the host's GPU-hour budgets (`hello.policy`), worked out when it was planned. */
+export interface PlanBudget {
+  /** max_gpu_hours_per_plan; null: no per-plan limit. */
+  per_plan: Float | null;
+  /** max_gpu_hours_per_day; null: no daily limit. */
+  per_day: Float | null;
+  /** GPU-hours submitted on the host in the last 24 hours. */
+  used_24h: Float | null;
+  /** The estimate is over per_plan: a person must type the GPU-hours. */
+  over_plan: boolean;
+  /** used_24h + the estimate is over per_day: HPC will refuse the submit. */
+  over_day: boolean;
 }
 
 export interface PlanJob {

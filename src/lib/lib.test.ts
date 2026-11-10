@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Approval, RunSnapshot } from '../api/types.gen';
+import type { Approval, PlanBudget, RunSnapshot } from '../api/types.gen';
 import { budgetLine, confirmAmount, isPerPlanRefusal } from './budget';
 import { editablePath, groupExperiments, runLabel, stages, toneOf } from './experiments';
 import { ago, duration, sig, shq, toNum, utcTime } from './format';
@@ -181,17 +181,26 @@ describe('logs', () => {
 
 describe('budget', () => {
   it('says where a plan stands against the budgets', () => {
-    expect(budgetLine(0.17, { max_gpu_hours_per_plan: 50, max_gpu_hours_per_day: 200 }, 12)).toEqual({
+    const budget = (b: Partial<PlanBudget>): PlanBudget =>
+      ({ per_plan: null, per_day: null, used_24h: null, over_plan: false, over_day: false, ...b });
+    expect(budgetLine({ gpu_hours_estimate: 0.17,
+      budget: budget({ per_plan: 50, per_day: 200, used_24h: 12 }) })).toEqual({
       text: '0.17 of 50 GPU-h per plan · 12 of 200 today', overPlan: false, overDay: false });
-    expect(budgetLine(56, { max_gpu_hours_per_plan: 50 }, null)?.overPlan).toBe(true);
-    expect(budgetLine(null, null, null)).toBeNull();
+    // the studio decides what is over; this only formats it
+    expect(budgetLine({ gpu_hours_estimate: 56, budget: budget({ per_plan: 50, over_plan: true }) })).toEqual({
+      text: '56 of 50 GPU-h per plan', overPlan: true, overDay: false });
+    expect(budgetLine({ gpu_hours_estimate: 8, budget: budget({ per_day: 10, used_24h: 5, over_day: true }) }))
+      .toEqual({ text: '8 GPU-h · 5 of 10 today', overPlan: false, overDay: true });
+    expect(budgetLine({ gpu_hours_estimate: 3, budget: null })).toEqual({ text: '3 GPU-h', overPlan: false,
+      overDay: false });
+    expect(budgetLine({ gpu_hours_estimate: null, budget: null })).toBeNull();
   });
   it('ask for a confirmation never below the estimate', () => {
     expect(confirmAmount(56)).toBe(56);
     expect(confirmAmount(16.666666)).toBe(16.67);
     expect(confirmAmount(16.661)).toBe(16.67);
     expect(isPerPlanRefusal({ code: 'over_budget', message: 'x', data: { kind: 'per_plan' } })).toBe(true);
-    expect(isPerPlanRefusal({ code: 'over_budget', message: 'over the per-plan limit of 50' })).toBe(true);
+    expect(isPerPlanRefusal({ code: 'over_budget', message: 'over the per-plan limit of 50' })).toBe(false);
     expect(isPerPlanRefusal({ code: 'over_budget', message: 'daily', data: { kind: 'per_day' } })).toBe(false);
   });
 });

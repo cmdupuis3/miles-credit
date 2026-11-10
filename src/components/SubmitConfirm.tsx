@@ -7,7 +7,6 @@ import { api, ApiError } from '../api/client';
 import type { Plan, RunSnapshot } from '../api/types.gen';
 import { budgetLine, confirmAmount, isPerPlanRefusal } from '../lib/budget';
 import { amount, toNum } from '../lib/format';
-import { policyOf } from './PlanView';
 import { ErrorNote } from './ui';
 
 export function TypedConfirm({ want, note, value, onInput, id }: {
@@ -31,9 +30,8 @@ export function SubmitConfirm({ plan, onSubmitted, onBack }: {
   onSubmitted: (snap: RunSnapshot) => void;
   onBack: () => void;
 }) {
-  const pol = policyOf(plan.host);
   const gpu = toNum(plan.gpu_hours_estimate);
-  const b = budgetLine(gpu, pol?.budgets, pol?.used_gpu_hours_24h);
+  const b = budgetLine(plan);
   const [typed, setTyped] = useState('');
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);

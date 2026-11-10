@@ -46,12 +46,11 @@ function initial(run: RunSnapshot): Form {
   };
 }
 
-/** Which form field an HPC validation message is about ("options.walltime ... is not allowed"). */
+/** Which form field an HPC validation error is about: HPC names it in `error.data.field`. */
 function fieldOf(e: unknown): keyof Form | null {
   if (!(e instanceof ApiError)) return null;
-  const m = /options\.(\w+)/.exec(e.message) ?? /\b(walltime|account|queue|gpus|nodes|chain|jobs)\b/.exec(e.message);
-  const k = m?.[1];
-  return k && FIELDS.some((f) => f.key === k) ? (k as keyof Form) : null;
+  const k = e.data.field;
+  return typeof k === 'string' && FIELDS.some((f) => f.key === k) ? (k as keyof Form) : null;
 }
 
 export function Launch({ x, run }: { x: Experiment; run: RunSnapshot }) {

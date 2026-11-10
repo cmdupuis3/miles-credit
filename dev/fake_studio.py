@@ -110,7 +110,8 @@ class DemoHPC(FakeHPC):
         confirm = req.get("confirm_gpu_hours")
         if est is not None and est > self.PER_PLAN_GPU_HOURS and not (confirm is not None and confirm >= est):
             raise RemoteErr("over_budget", f"this plan is estimated at {est:g} GPU-hours, over the per-plan limit of "
-                                           f"{self.PER_PLAN_GPU_HOURS:g} GPU-hours")
+                                           f"{self.PER_PLAN_GPU_HOURS:g} GPU-hours",
+                            {"kind": "per_plan", "estimate": est, "limit": self.PER_PLAN_GPU_HOURS})
         return super().v_submit(req)
 
     async def v_check(self, req: dict[str, Any]) -> dict[str, Any]:
