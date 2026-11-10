@@ -71,7 +71,9 @@ async def test_walltime_kill_is_stopped(svc, hpc):
     assert "last checkpoint after 1 epoch" in s.detail
     j1, j2 = s.jobs
     assert j1.walltime_exceeded and j1.end_cause == "walltime exceeded (TERM)"
-    assert j1.walltime_used_s == j1.walltime_limit_s == 3600
+    # sync never asks the scheduler about a job with an exit marker, so qstat's walltime used isn't seen; the kill
+    # is known from PBS's line in the job log
+    assert j1.walltime_used_s is None and j1.walltime_limit_s == 3600
     assert not j2.walltime_exceeded and j2.end_cause == "afterok dependency failed"
 
 

@@ -18,7 +18,7 @@ class World:
 
     train: str
     rollout: str
-    exp: str  # an experiment directory under the HPC home (an allowed root)
+    exp: str  # an experiment directory under the HPC home (an allowed root), with an unadopted save_loc `old/`
     cfg: str  # its config.yml
 
 
@@ -28,7 +28,9 @@ def world(hpc) -> World:
     exp.mkdir()
     cfg = exp / "config.yml"
     cfg.write_text(f"# CREDIT gen2 starter\nsave_loc: {exp / 'wx'}\ntrainer:\n  type: gen2\n  epochs: 4\n"
-                   "  num_epoch: 2\n")
+                   "  num_epoch: 2\npbs:\n  conda: credit\n  walltime: '01:00:00'\n")
+    (exp / "old").mkdir()  # an earlier run's save_loc, not in the ledger (adopt needs its config)
+    (exp / "old" / "model.yml").write_text(f"save_loc: {exp / 'old'}\ntrainer:\n  epochs: 2\n  num_epoch: 2\n")
     train = hpc.create_run(name="wxformer_1deg_v3", jobs=2, epochs_total=4, epochs_per_job=2, save_loc=str(exp / "wx"))
     job = hpc.start_job(train, 1)
     hpc.train_epoch(train, 1, epoch=0, batches=2, train_loss=0.52, valid_loss=0.5)

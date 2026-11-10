@@ -1,7 +1,11 @@
-"""A protocol-faithful, in-process fake of ``credit.remote`` (remote-protocol.md) for tests and demos.
+"""An in-process HPC for tests and demos that runs the REAL ``credit.remote`` verbs (cmd/miles-credit).
 
-``FakeHPC`` keeps a real directory tree (ledger, run dirs, event files, ``training_log.csv``, scheduler logs) under a
-tmp dir, a fake scheduler, and a fake clock; ``FakeTransport`` plugs it into core as a host. Faces tests can do::
+``FakeHPC`` owns a directory tree laid out exactly as on HPC (remote-protocol.md "On-disk layout"): a ``CREDIT_HOME``
+ledger, run directories with ``run.json`` / ``events/*.jsonl`` / scripts written by ``credit.runs``, scheduler logs
+and ``training_log.csv``, and a ``remote.yaml`` policy. Each verb is ``credit.remote.VERBS[verb](request)`` run
+in-process; what is fake is only the world around it: the scheduler (``qsub``/``sbatch``/``qstat``/``sacct``/``qdel``
+stand-ins), the clock, the host's identity, and a few heavy verbs that need torch (see ``FAKED_VERBS``).
+``FakeTransport`` plugs it into core as a host::
 
     hpc = FakeHPC(tmp_path / "hpc")
     svc = Service(home=tmp_path / "home", transports={"fake": FakeTransport("fake", hpc)}, auto_sync=False)
@@ -10,8 +14,13 @@ tmp dir, a fake scheduler, and a fake clock; ``FakeTransport`` plugs it into cor
     hpc.start_job(run_id, 1); hpc.train_epoch(run_id, 1, epoch=0)
     snap = await svc.get_run(run_id, max_age_s=0)
 
-Test knobs: ``online``, ``needs_login``, ``fail[verb] = (code, message[, data])``, ``policy`` (``hello.policy``, e.g.
-budgets), ``calls`` (verb log), ``drop_streams()``, ``stall_streams()``.
+Test knobs: ``online``, ``needs_login``, ``fail[verb] = (code, message[, data])``, ``policy`` (``remote.yaml``
+``budgets``/``redact``/``audit``, plus ``used_gpu_hours_24h`` to seed the GPU-hour ledger), ``roots`` (the policy's
+served folders), ``verbs`` (the verb table; patch an entry to wrap a real verb), ``latency_s[verb]``, ``calls`` (verb
+log), ``csv_settle_s``, ``max_bytes_default``, ``ping_s``, ``drop_streams()``, ``stall_streams()``.
+
+Needs a miles-credit checkout at ``../miles-credit`` (next to credit-mcp) or ``credit`` installed; see
+:func:`miles_credit`.
 """
 
 from __future__ import annotations
@@ -19,17 +28,18 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import csv
-import fnmatch
-import hashlib
+import getpass
 import io
 import json
-import math
 import os
-import re
-import secrets
+import sys
+import threading
+import time as _time
+import traceback
+import types
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import yaml
 
@@ -39,6 +49,56 @@ from .timeutil import iso, parse_ts
 from .transport import Stream, Transport, TransportError
 
 FINAL_JOB = {"finished", "gone"}
+MILES_CREDIT_ENV = "CREDIT_MILES_CREDIT"  # a miles-credit checkout to use instead of ../miles-credit
+
+# ---------------------------------------------------------------------------------------------------------------
+# miles-credit: where the real credit.remote comes from
+# ---------------------------------------------------------------------------------------------------------------
+
+
+def miles_credit_checkout() -> Path:
+    """The miles-credit checkout the fake falls back to: ``$CREDIT_MILES_CREDIT``, else ``../miles-credit``."""
+    env = os.environ.get(MILES_CREDIT_ENV)
+    return Path(env) if env else Path(__file__).resolve().parents[4] / "miles-credit"
+
+
+_MC: types.SimpleNamespace | None = None
+
+
+def miles_credit() -> types.SimpleNamespace:
+    """Import the real ``credit.remote`` (and the ``credit.runs`` / ``credit.cli._submit`` it drives), once.
+
+    An importable ``credit`` (installed miles-credit) wins; otherwise the checkout from
+    :func:`miles_credit_checkout` goes on ``sys.path``. Raises ``ImportError`` saying how to fix it.
+    """
+    global _MC
+    if _MC is not None:
+        return _MC
+    try:
+        import credit.remote  # noqa: F401
+    except ImportError:
+        repo = miles_credit_checkout()
+        if not (repo / "credit" / "remote" / "__init__.py").is_file():
+            raise ImportError(
+                f"credit_mcp.core.fake runs the real credit.remote verbs, but miles-credit was not found: install it "
+                f"(pip install -e <miles-credit> --no-deps) or check it out at {repo} (or set ${MILES_CREDIT_ENV})"
+            ) from None
+        sys.path.insert(0, str(repo))
+        import credit.remote  # noqa: F401
+    import importlib
+
+    from credit import runs
+    from credit.remote import _delta, _guard, _sched
+
+    remote = sys.modules["credit.remote"]
+    submit = importlib.import_module("credit.cli._submit")  # by module path: credit.cli._submit is also a function
+    _MC = types.SimpleNamespace(remote=remote, runs=runs, delta=_delta, guard=_guard, sched=_sched, submit=submit)
+    return _MC
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The world around the verbs: clock, identity
+# ---------------------------------------------------------------------------------------------------------------
 
 
 class FakeClock:
@@ -53,102 +113,342 @@ class FakeClock:
         return self.t
 
 
-def _sanitize(v: Any) -> Any:
-    if isinstance(v, float) and not math.isfinite(v):
-        return "NaN" if math.isnan(v) else ("Infinity" if v > 0 else "-Infinity")
-    if isinstance(v, dict):
-        return {k: _sanitize(x) for k, x in v.items()}
-    if isinstance(v, list):
-        return [_sanitize(x) for x in v]
-    return v
+class _ClockTime:
+    """The ``time`` module with ``time()`` read from a FakeClock (patched into ``credit.runs`` / ``_guard``)."""
+
+    def __init__(self, clock: Callable[[], datetime]):
+        self._clock = clock
+
+    def time(self) -> float:
+        return self._clock().timestamp()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(_time, name)
 
 
-def _dumps(obj: Any) -> str:
-    return json.dumps(_sanitize(obj), allow_nan=False)
+class _Host:
+    """The ``socket`` module with this host's name."""
+
+    def __init__(self, hostname: str):
+        self._hostname = hostname
+
+    def gethostname(self) -> str:
+        return self._hostname
+
+    def __getattr__(self, name: str) -> Any:
+        import socket
+
+        return getattr(socket, name)
 
 
-def _sha(b: bytes) -> str:
-    return hashlib.sha256(b).hexdigest()
+# One verb at a time across every FakeHPC in the process: credit.remote reads os.environ and module state.
+_LOCK = threading.RLock()
 
-
-class RemoteErr(Exception):
-    def __init__(self, code: str, message: str, data: dict[str, Any] | None = None):
-        super().__init__(message)
-        self.code = code
-        self.message = message
-        self.data = data
+# Verbs whose real implementation needs torch (credit.remote answers `needs_dependency` without it), faked here.
+FAKED_VERBS = ("check", "components", "build_config")
 
 
 class FakeHPC:
-    def __init__(self, root: str | os.PathLike, clock: FakeClock | None = None, user: str = "fakeuser"):
+    def __init__(self, root: str | os.PathLike, clock: Any = None, user: str = "fakeuser", hostname: str = "fakehost"):
+        miles_credit()
         self.root = Path(root)
         self.clock = clock or FakeClock()
         self.user = user
-        self.credit_home = self.root / "credit_home"
-        self.home = self.root / "home"
-        (self.credit_home / "runs").mkdir(parents=True, exist_ok=True)
-        self.home.mkdir(parents=True, exist_ok=True)
+        self.hostname = hostname
+        self.credit_version: str | None = None  # None: whatever the miles-credit install reports
+        self.credit_home = self.root / "credit_home"  # $CREDIT_HOME
+        self.home = self.root / "home"  # the served folder (the policy's root), like /glade/work/$USER
+        self.owner_home = self.root / "owner"  # the account's real home: ~/.credit/budget.jsonl
+        self.bin = self.root / "bin"  # $CREDIT_PBS_BIN: inert stubs, so hello sees a scheduler
+        self.repo_root = self.root / "repo"  # what hello reports and examples/docs read
+        for d in (self.credit_home / "runs", self.home, self.owner_home, self.bin):
+            d.mkdir(parents=True, exist_ok=True)
         self.ledger = self.credit_home / "runs" / "index.jsonl"
         self.ledger.touch()
+        self._seed_repo()
+        self.schedulers = {"pbs"}
+        self.roots: list[Path] | None = [self.home]
+        self.policy: dict[str, Any] | None = None
+        self.target_defaults: dict[str, Any] = {
+            "cluster": "derecho", "server": "desched1", "queue": "main", "account": "NAML0001", "nodes": 1, "gpus": 4,
+            "cpus": 64, "mem": "480GB"}  # fmt: skip
         self.jobs: dict[str, dict[str, Any]] = {}
         self.online = True
         self.needs_login = False
         self.fail: dict[str, tuple[Any, ...]] = {}
-        self.policy: dict[str, Any] | None = None
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.latency_s: dict[str, float] = {}
         self.csv_settle_s = 0.0
         self.max_bytes_default = 4 * 1024 * 1024
         self.ping_s = 15.0
         self.streams: list[FakeStream] = []
         self._next_job = 5000
-        self.system = "local"
+        self._records: dict[str, Any] = {}  # this host's credit.remote._delta._RECORDS
+        mc = miles_credit()
+        self.verbs: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
+            **mc.remote.VERBS, "check": self._fake_check, "components": self._fake_components,
+            "build_config": self._fake_build_config}  # fmt: skip
+
+    def _seed_repo(self) -> None:
+        ex = self.repo_root / "config" / "gen_2" / "examples"
+        docs = self.repo_root / "docs" / "source"
+        for d in (ex, docs):
+            d.mkdir(parents=True, exist_ok=True)
+        (ex / "smoke.yml").write_text("# smoke example\ntrainer:\n  epochs: 2  # total\n  num_epoch: 1\n")
+        (docs / "quickstart.md").write_text("# Quickstart\n")
+        (docs / "training.md").write_text("# Training\n")
+
+    # ------------------------------------------------------------------ scope
+    @contextlib.contextmanager
+    def scope(self):
+        """Make the process look like this host for credit.remote: env, policy file, clock, identity, scheduler.
+
+        Holds a process-wide lock, so two FakeHPCs (or threads) never interleave; re-entrant."""
+        mc = miles_credit()
+        with _LOCK:
+            env = {"CREDIT_HOME": str(self.credit_home), "CREDIT_PBS_BIN": str(self.bin),
+                   "CREDIT_SLURM_BIN": str(self.bin),
+                   "CREDIT_REMOTE_ALLOW": None if self.roots is None else ":".join(map(str, self.roots))}  # fmt: skip
+            saved_env = {k: os.environ.get(k) for k in env}
+            clock, host = _ClockTime(self.clock), _Host(self.hostname)
+            patches = [
+                (mc.runs, "time", clock), (mc.guard, "time", clock), (mc.runs, "socket", host),
+                (mc.remote, "socket", host), (getpass, "getuser", lambda: self.user),
+                (mc.guard, "owner_home", lambda: str(self.owner_home)), (mc.guard, "_REDACTS", None),
+                (mc.delta, "_RECORDS", self._records), (mc.delta, "CSV_SETTLE_S", self.csv_settle_s),
+                (mc.remote, "_repo_root", lambda: str(self.repo_root)),
+                (mc.submit, "_repo_root", lambda: str(self.repo_root)),
+                (mc.sched, "query", self._sched_query), (mc.sched, "cancel_job", self._sched_cancel),
+                (mc.runs, "submit_job", self._sched_submit), (mc.submit, "submit_job", self._sched_submit),
+            ]  # fmt: skip
+            if self.credit_version is not None:
+                patches.append((mc.runs, "credit_version", lambda: self.credit_version))
+            saved = [(obj, name, getattr(obj, name)) for obj, name, _ in patches]
+            try:
+                for k, v in env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+                for obj, name, value in patches:
+                    setattr(obj, name, value)
+                self._write_policy(mc)
+                self._write_stubs()
+                yield mc
+            finally:
+                for obj, name, value in reversed(saved):
+                    setattr(obj, name, value)
+                for k, v in saved_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
+    _STUBS = {"pbs": ("qsub", "qstat", "qdel"), "slurm": ("sbatch", "sacct", "squeue", "scancel")}
+
+    def _write_stubs(self) -> None:
+        """Scheduler tools for ``hello.schedulers`` to find; never run (``_sched``/``submit_job`` are patched)."""
+        for sched, tools in self._STUBS.items():
+            for tool in tools:
+                p = self.bin / tool
+                if sched in self.schedulers and not p.exists():
+                    p.write_text(f"#!/bin/sh\necho 'FakeHPC: {tool} is not patched' >&2\nexit 1\n")
+                    p.chmod(0o755)
+                elif sched not in self.schedulers:
+                    p.unlink(missing_ok=True)
+
+    def _write_policy(self, mc: types.SimpleNamespace) -> None:
+        pol = dict(self.policy or {})
+        used = pol.pop("used_gpu_hours_24h", None)
+        if self.roots is not None:
+            pol["roots"] = [str(r) for r in self.roots]
+        p = self.credit_home / "remote.yaml"
+        text = yaml.safe_dump(pol, sort_keys=False) if pol else None
+        if text is None:
+            p.unlink(missing_ok=True)
+        elif not p.exists() or p.read_text() != text:
+            p.write_text(text)
+        if isinstance(used, (int, float)):  # GPU-hours of earlier submits, in the budget ledger
+            lines = mc.runs.read_lines(mc.guard.budget_path())[0]
+            seeded = sum(ln.get("gpu_hours") or 0 for _, _, ln in lines if ln.get("run_id") == "earlier-submits")
+            if abs(used - seeded) > 1e-9:
+                mc.guard.record_gpu_hours("earlier-submits", used - seeded)
+
+    # ------------------------------------------------------------------ protocol
+    async def handle(self, verb: str, request: dict[str, Any] | None) -> dict[str, Any]:
+        request = request or {}
+        self.calls.append((verb, request))
+        if self.latency_s.get(verb):
+            await asyncio.sleep(self.latency_s[verb])
+        if verb in self.fail:
+            code, msg, data = (*self.fail[verb], None)[:3]
+            return {"ok": False, "protocol": 1, "error": {"code": code, "message": msg, "fix": None, "data": data}}
+        return self.respond(verb, request)
+
+    def respond(self, verb: str, request: dict[str, Any]) -> dict[str, Any]:
+        """One ``credit.remote <verb>`` call: the response envelope, as ``credit.remote.main`` writes it."""
+        with self.scope() as mc:
+            r, runs = mc.remote, mc.runs
+            req = json.loads(json.dumps(request))  # what the verb gets over the wire
+            if verb == "sync" and not req.get("max_bytes"):  # sync's 4 MiB page, smaller to exercise `more` paging
+                req["max_bytes"] = self.max_bytes_default
+            tee = r._TeeStderr(sys.stderr)
+            try:
+                if verb not in self.verbs:
+                    raise r.RemoteError("bad_request", f"unknown verb {verb!r}; expected one of "
+                                                       f"{', '.join(sorted(self.verbs))}, follow")  # fmt: skip
+                with contextlib.redirect_stderr(tee):
+                    result = self.verbs[verb](req)
+                response = {"ok": True, "protocol": r.PROTOCOL, "result": result}
+            except r.RemoteError as exc:
+                response = r._error(exc.code, exc.message, exc.fix, exc.data)
+            except runs.PathScopeError as exc:
+                fix = None if runs.policy_configured() else (
+                    f"No folders are set up for credit-mcp on this host yet. In a shell on it, run `{r.SETUP_COMMAND}`.")
+                response = r._error("forbidden_path", str(exc), fix)
+            except runs.SchedulerError as exc:
+                response = r._error("scheduler_error", str(exc))
+            except SystemExit as exc:
+                response = r._error("config_error", tee.buf.strip()[-1000:] or f"exited with status {exc.code}")
+            except Exception as exc:  # noqa: BLE001 - as credit.remote.main
+                frames = "".join(traceback.format_list(traceback.extract_tb(exc.__traceback__)[-3:]))
+                response = r._error("internal", f"{type(exc).__name__}: {str(exc)[:1000]}\n{frames}")
+            mc.guard.audit(verb, req, response)
+            return json.loads(json.dumps(runs.jsonable(response), allow_nan=False))
+
+    def verb(self, verb: str, request: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Call a verb directly (no fail/latency knobs, not logged in ``calls``): its result, or raise
+        ``credit.remote.RemoteError``."""
+        res = self.respond(verb, request or {})
+        if not res["ok"]:
+            e = res["error"]
+            raise miles_credit().remote.RemoteError(e["code"], e["message"], e.get("fix"), e.get("data"))
+        return res["result"]
+
+    # ---- the verbs credit.remote can't run without torch (needs_dependency), faked: FAKED_VERBS
+    def _fake_check(self, req: dict[str, Any]) -> dict[str, Any]:
+        """FAKE (credit check needs torch): a YAML parse and a missing-trainer warning, in check's report shape."""
+        mc = miles_credit()
+        text = req.get("yaml")
+        if text is None:
+            path = mc.runs.resolve_in_scope(mc.remote._require(req, "config"))
+            mc.remote._request_config(path)
+            text = Path(path).read_text()
+        findings = []
+        try:
+            conf = yaml.safe_load(text or "") or {}
+            if "trainer" not in conf:
+                findings.append({"severity": "warning", "where": "trainer", "message": "no trainer block", "fix": None})
+        except yaml.YAMLError as e:
+            findings.append({"severity": "error", "where": "yaml", "message": str(e), "fix": None})
+        return {"report": {"config": req.get("config"), "errors": sum(f["severity"] == "error" for f in findings),
+                           "warnings": sum(f["severity"] == "warning" for f in findings), "findings": findings},
+                "derived": {"n_jobs": 1}}  # fmt: skip
+
+    def _fake_components(self, req: dict[str, Any]) -> dict[str, Any]:
+        """FAKE (the registries import torch): a fixed catalogue in components' shapes."""
+        kinds = {"models": ["fuxi", "wxformer"], "trainers": ["era5-gen2"], "datasets": ["era5"], "preblocks": [],
+                 "postblocks": [], "losses": ["mse"], "metrics": ["rmse"]}  # fmt: skip
+        if req.get("key"):
+            return {"kind": req.get("kind"), "key": req["key"], "class": "Fake", "module": "credit.fake", "doc": "",
+                    "params": [{"name": "dim", "default": 64, "annotation": "int", "required": False}]}  # fmt: skip
+        if req.get("kind"):
+            return {"kinds": {req["kind"]: kinds.get(req["kind"], [])}}
+        return {"kinds": kinds}
+
+    def _fake_build_config(self, req: dict[str, Any]) -> dict[str, Any]:
+        """FAKE (credit begin's builder imports the model code, so torch): the state dumped as YAML, with the real
+        verb's argument checks and result shape."""
+        state = req.get("state")
+        r = miles_credit().remote
+        if not isinstance(state, dict):
+            raise r.RemoteError("bad_request", "'state' (a credit begin state dict) is required")
+        if req.get("write"):
+            raise r.RemoteError("bad_request", "build_config only returns the yaml; save it with the write verb")
+        return {"yaml": yaml.safe_dump(state, sort_keys=False)}
+
+    # ------------------------------------------------------------------ the fake scheduler
+    def _sched_submit(self, scheduler: str, script_path: str, depend_on: str | None = None,
+                      log_dir: str | None = None, job_name: str | None = None,
+                      env: dict[str, str] | None = None) -> str:  # fmt: skip
+        """``credit.runs.submit_job``: qsub / sbatch / the local launcher. The job queues (held behind ``depend_on``)."""
+        run_dir = os.path.dirname(os.path.dirname(script_path))
+        try:
+            target = miles_credit().runs.read_run(run_dir).get("target") or {}
+        except (OSError, ValueError):
+            target = {}
+        self._next_job += 1
+        n = str(self._next_job)
+        job_id = {"pbs": f"{n}.{target.get('server') or 'desched1'}", "slurm": n}.get(scheduler, f"local-{n}")
+        self.jobs[job_id] = {
+            "state": "held" if depend_on else "queued", "raw_state": "H" if depend_on else "Q", "exit_status": None,
+            "exec_host": None, "estimated_start": None, "walltime_used": None,
+            "walltime_limit": target.get("walltime"), "comment": None, "hold_types": "s" if depend_on else None,
+            "run_id": (env or {}).get("CREDIT_RUN_ID"), "job_name": job_name}  # fmt: skip
+        return job_id
+
+    def _sched_query(self, jobs: list) -> tuple:
+        """``credit.remote._sched.query``: ``({job_id: JobState}, {})`` from ``self.jobs``."""
+        state = miles_credit().sched._state
+        out = {}
+        for _, jid, _ in jobs:
+            js = self.jobs.get(jid)
+            out[jid] = state("gone") if js is None else state(**{k: v for k, v in js.items()
+                                                                  if k not in ("run_id", "job_name")})  # fmt: skip
+        return out, {}
+
+    def _sched_cancel(self, scheduler: str, job_id: str, run_dir: str | None = None) -> None:
+        """``credit.remote._sched.cancel_job``: qdel / scancel / TERM. A running job's TERM trap writes job.signaled."""
+        js = self.jobs.get(job_id)
+        if js is None or js["state"] in FINAL_JOB:
+            raise miles_credit().runs.SchedulerError(f"qdel: Unknown Job Id {job_id}")
+        if js["state"] == "running" and run_dir:
+            jk = miles_credit().runs.job_key(job_id)
+            self._append_event(Path(run_dir), f"{jk}.script.jsonl", "job.signaled", {"signal": "TERM"}, "script", jk,
+                               host=js.get("exec_host"))  # fmt: skip
+            js.update(state="finished", raw_state="F", exit_status=271)
+        else:
+            js.update(state="gone", raw_state=None)
 
     # ------------------------------------------------------------------ helpers
     def now(self) -> str:
         return iso(self.clock())  # type: ignore[return-value]
 
-    def _ledger_entries(self) -> list[dict[str, Any]]:
-        out = []
-        for line in self.ledger.read_text().splitlines():
-            with contextlib.suppress(ValueError):
-                out.append(json.loads(line))
-        return out
-
     def run_dirs(self) -> dict[str, Path]:
-        out: dict[str, Path] = {}
-        for e in self._ledger_entries():
-            if e.get("removed"):
-                out.pop(e["run_id"], None)
-            elif e.get("run_dir"):
-                out[e["run_id"]] = Path(e["run_dir"])
-        return out
+        with self.scope() as mc:
+            return {rid: Path(e["run_dir"]) for rid, e in mc.runs.ledger_index().items()}
 
     def run_dir(self, run_id: str) -> Path:
         d = self.run_dirs().get(run_id)
         if d is None:
-            raise RemoteErr("not_found", f"unknown run {run_id}")
+            raise KeyError(f"unknown run {run_id}")
         return d
 
     def run_json(self, run_id: str) -> dict[str, Any]:
-        return json.loads((self.run_dir(run_id) / "run.json").read_text())
+        """``run.json`` with its jobs merged from ``submit.jsonl`` (``credit.runs.load_run``)."""
+        return miles_credit().runs.load_run(str(self.run_dir(run_id)))
 
-    def _write_run_json(self, run_id: str, rj: dict[str, Any]) -> None:
-        p = self.run_dir(run_id) / "run.json"
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(rj, indent=1))
-        os.replace(tmp, p)
+    def write_run_json(self, run_id: str, rj: dict[str, Any]) -> None:
+        miles_credit().runs.write_run(str(self.run_dir(run_id)), rj)
 
-    def _append(self, path: Path, obj: dict[str, Any]) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "a") as f:
-            f.write(_dumps(obj) + "\n")
+    def _append_event(self, run_dir: Path, fname: str, typ: str, data: dict[str, Any] | None, writer: str,
+                      job: str | None, ts: str | None = None, host: str | None = None) -> None:  # fmt: skip
+        with self.scope() as mc:
+            ev = mc.runs.make_event(typ, data, writer, job=job, rank=0 if writer == "proc" else None)
+            if ts:
+                ev["ts"] = ts
+            if host:
+                ev["src"]["host"] = host
+            mc.runs.append_event(str(run_dir), fname, ev)
 
     def emit(self, run_id: str, job_key: str | None, writer: str, typ: str, data: dict[str, Any] | None = None,
-             ts: str | None = None, host: str = "dec0001") -> None:  # fmt: skip
-        fname = "submit.jsonl" if writer == "submit" else f"{job_key}.{writer}.jsonl"
-        ev = {"v": 1, "ts": ts or self.now(), "type": typ,
-              "src": {"writer": writer, "job": job_key, "host": host, "rank": 0}, "data": data or {}}  # fmt: skip
-        self._append(self.run_dir(run_id) / "events" / fname, ev)
+             ts: str | None = None, host: str | None = None) -> None:  # fmt: skip
+        """Append an event as its one writer would: ``submit.jsonl``, or ``<job_key>.<script|proc>.jsonl``."""
+        if writer == "submit":
+            self._append_event(self.run_dir(run_id), "submit.jsonl", typ, data, writer, None, ts, host)
+        else:
+            self._append_event(self.run_dir(run_id), f"{job_key}.{writer}.jsonl", typ, data, writer, job_key, ts,
+                               host or "dec0001")  # fmt: skip
 
     def write_partial(self, run_id: str, job_key: str, writer: str, text: str) -> None:
         """Append bytes without a newline (a writer mid-line)."""
@@ -162,7 +462,25 @@ class FakeHPC:
                 return j
         raise KeyError(index)
 
+    def delta(self, run_id: str, cursor: dict[str, Any] | None, progress: str = "all", log_tail_bytes: int = 65536,
+              max_bytes: int = 4 * 1024 * 1024) -> dict[str, Any]:  # fmt: skip
+        """The RunDelta ``sync`` would return for this run (``credit.remote._delta.run_delta``)."""
+        with self.scope() as mc:
+            delta, _ = mc.delta.run_delta(mc.runs.find_run(run_id), cursor, progress, log_tail_bytes, [max_bytes])
+            return json.loads(json.dumps(mc.runs.jsonable(delta)))
+
     # ------------------------------------------------------------------ scenario API
+    def write_config(self, path: str | os.PathLike, epochs: int | None = 4, num_epoch: int | None = 2,
+                     save_loc: str | os.PathLike | None = None, walltime: str = "01:00:00", extra: str = "") -> Path:
+        """A config the real ``plan`` accepts: ``save_loc`` and a ``pbs:`` block with a conda env and a walltime
+        (4 GPUs x 1 h = 4 GPU-hours per job on derecho)."""
+        p = Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        trainer = "".join(f"  {k}: {v}\n" for k, v in (("epochs", epochs), ("num_epoch", num_epoch)) if v is not None)
+        p.write_text(f"save_loc: {save_loc or p.parent}\ntrainer:\n{trainer}pbs:\n  conda: credit\n"
+                     f"  walltime: '{walltime}'\n{extra}")
+        return p
+
     def create_run(
         self,
         kind: str = "train",
@@ -176,60 +494,33 @@ class FakeHPC:
         save_loc: str | None = None,
         run_id: str | None = None,
         parent_run_id: str | None = None,
+        target: dict[str, Any] | None = None,
     ) -> str:
-        ts = self.clock()
-        run_id = run_id or f"{kind}-{ts.strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(2)}"
-        sl = Path(save_loc) if save_loc else self.home / "runs" / run_id
-        rd = sl / ".credit" / "runs" / run_id
-        rd.mkdir(parents=True, exist_ok=True)
-        (rd / "events").mkdir(exist_ok=True)
-        (rd / "scripts").mkdir(exist_ok=True)
-        log_dir = sl / "logs"
-        log_dir.mkdir(parents=True, exist_ok=True)
-        cfg = sl / "config.yml"
-        if not cfg.exists():
-            cfg.write_text(f"save_loc: {sl}\ntrainer:\n  epochs: {epochs_total}\n  num_epoch: {epochs_per_job}\n")
-        (rd / "config.yml").write_text(cfg.read_text())
-        entry = {"v": 1, "run_id": run_id, "run_dir": str(rd), "kind": kind, "name": name, "config": str(cfg),
-                 "save_loc": str(sl), "created": iso(ts), "created_by": created_by}  # fmt: skip
-        if parent_run_id:
-            entry["parent_run_id"] = parent_run_id
-        with open(self.ledger, "a") as f:
-            f.write(json.dumps(entry) + "\n")
-        rj = {
-            "v": 1, "run_id": run_id, "name": name, "kind": kind, "created": iso(ts), "created_by": created_by,
-            "config": str(cfg), "config_snapshot": "config.yml", "config_sha256": _sha(cfg.read_bytes()),
-            "save_loc": str(sl),
-            "target": {"scheduler": scheduler, "cluster": "derecho", "server": "desched1", "queue": "main",
-                       "account": "NAML0001", "nodes": 1, "gpus": 4, "cpus": 64, "mem": "480GB",
-                       "walltime": walltime, "log_dir": str(log_dir)},
-            "epochs_total": epochs_total if kind == "train" else None,
-            "epochs_per_job": epochs_per_job if kind == "train" else None,
-            "jobs": [], "cancelled": None,
-        }  # fmt: skip
-        if parent_run_id:
-            rj["parent_run_id"] = parent_run_id
-        (rd / "run.json").write_text(json.dumps(rj, indent=1))
-        self.emit(run_id, None, "submit", "run.created", {"kind": kind, "created_by": created_by})
-        prev = None
-        for i in range(1, jobs + 1):
-            self._next_job += 1
-            key = str(self._next_job)
-            job_id = f"{key}.desched1" if scheduler == "pbs" else (key if scheduler == "slurm" else f"local-{key}")
-            if scheduler == "local":
-                key = job_id
-            j = {"index": i, "job_id": job_id, "job_key": key, "depends_on": prev, "config": str(cfg),
-                 "script": f"scripts/job-{i}.sh", "submitted": self.now()}  # fmt: skip
-            rj["jobs"].append(j)
-            (rd / "scripts" / f"job-{i}.sh").write_text("#!/bin/bash\necho fake\n")
-            self.jobs[job_id] = {"state": "queued" if i == 1 else "held", "raw_state": "Q" if i == 1 else "H",
-                                 "exit_status": None, "exec_host": None, "estimated_start": None,
-                                 "walltime_used": None, "walltime_limit": walltime, "comment": None,
-                                 "hold_types": None if i == 1 else "s", "run_id": run_id}  # fmt: skip
-            self.emit(run_id, None, "submit", "job.submitted",
-                      {"index": i, "job_id": job_id, "job_key": key, "depends_on": prev})  # fmt: skip
-            prev = job_id
-        self._write_run_json(run_id, rj)
+        """A run as ``credit submit`` leaves it (``credit.runs.create_run`` + ``add_job``), its jobs in the queue."""
+        with self.scope() as mc:
+            run_id = run_id or mc.runs.new_run_id(kind)
+            sl = Path(save_loc) if save_loc else self.home / "runs" / run_id
+            log_dir = sl / "logs"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            cfg = sl / "config.yml"
+            if not cfg.exists():
+                self.write_config(cfg, epochs_total, epochs_per_job, save_loc=sl, walltime=walltime)
+            tgt = {**self.target_defaults, "scheduler": scheduler, "walltime": walltime, "log_dir": str(log_dir),
+                   **(target or {})}  # fmt: skip
+            train = kind == "train"
+            record = mc.runs.create_run(run_id, kind, str(cfg), str(sl), tgt, created_by=created_by, name=name,
+                                        epochs_total=epochs_total if train else None,
+                                        epochs_per_job=epochs_per_job if train else None,
+                                        parent_run_id=parent_run_id)  # fmt: skip
+            rd = mc.runs.run_dir_for(str(sl), run_id)
+            prev = None
+            for i in range(1, jobs + 1):
+                rel = mc.runs.write_script(rd, i, "#!/bin/bash\necho fake\n")
+                job_id = self._sched_submit(scheduler, os.path.join(rd, rel), depend_on=prev, log_dir=str(log_dir),
+                                            job_name=f"{run_id}-{i}", env={"CREDIT_RUN_ID": run_id})  # fmt: skip
+                mc.runs.add_job(rd, record, {"index": i, "job_id": job_id, "depends_on": prev, "config": str(cfg),
+                                             "script": rel})  # fmt: skip
+                prev = job_id
         return run_id
 
     def set_job(self, run_id: str, index: int, **fields: Any) -> None:
@@ -239,18 +530,18 @@ class FakeHPC:
         j = self.job_of(run_id, index)
         self.jobs[j["job_id"]].update(state="running", raw_state="R", exec_host=host, walltime_used="00:00:00",
                                       hold_types=None)  # fmt: skip
-        self.emit(run_id, j["job_key"], "script", "job.started", {"host": host})
+        self.emit(run_id, j["job_key"], "script", "job.started", {"host": host}, host=host)
         if proc:
             self.emit(run_id, j["job_key"], "proc", "process.started",
-                      {"pid": 1234, "world_size": 4, "credit_version": "fake", "torch_version": "x", "gpus": 4})  # fmt: skip
+                      {"pid": 1234, "world_size": 4, "credit_version": "fake", "torch_version": "x", "gpus": 4},
+                      host=host)  # fmt: skip
         return j["job_key"]
 
     def finish_job(self, run_id: str, index: int, code: int = 0, release_next: bool = True) -> None:
         j = self.job_of(run_id, index)
         self.emit(run_id, j["job_key"], "script", "job.exited", {"code": code})
         self.jobs[j["job_id"]].update(state="finished", raw_state="F", exit_status=code)
-        nxt = [x for x in self.run_json(run_id)["jobs"] if x["index"] > index]
-        for x in nxt:
+        for x in [x for x in self.run_json(run_id)["jobs"] if x["index"] > index]:
             js = self.jobs[x["job_id"]]
             if code != 0:
                 js.update(state="gone", raw_state=None)  # afterok chain removed (and forgotten)
@@ -262,15 +553,28 @@ class FakeHPC:
         self.emit(run_id, j["job_key"], "script", "job.signaled", {"signal": signal})
         js = self.jobs[j["job_id"]]
         js.update(state="finished", raw_state="F", exit_status=271)
-        if walltime:
+        if walltime:  # what PBS does: the qstat comment, and its line in the job's output
             js.update(walltime_used=js.get("walltime_limit"), comment="job killed: walltime 3610 exceeded limit 3600")
+            self.append_log(run_id, j["job_key"], "=>> PBS: job killed: walltime 3610 exceeded limit 3600\n")
         for x in self.run_json(run_id)["jobs"]:
             if x["index"] > index:
                 self.jobs[x["job_id"]].update(state="gone", raw_state=None)
 
-    def append_log(self, run_id: str, job_key: str, text: str) -> Path:
+    def log_path(self, run_id: str, job_key: str) -> Path:
+        """Where the scheduler writes the job's output (``credit.remote._delta.find_log``'s names)."""
         rj = self.run_json(run_id)
-        p = Path(rj["target"]["log_dir"]) / f"{job_key}.log"
+        t = rj["target"]
+        d = Path(t["log_dir"])
+        if t.get("scheduler") == "local":
+            return d / f"{job_key}.log"
+        if t.get("scheduler") == "slurm":
+            return d / f"{rj['run_id']}-{job_key}.out"
+        job = next((j for j in rj["jobs"] if j.get("job_key") == job_key), {})
+        server = job.get("job_id", "").split(".", 1)[1] if "." in job.get("job_id", "") else (t.get("server") or "pbs")
+        return d / f"{job_key}.{server}.OU"
+
+    def append_log(self, run_id: str, job_key: str, text: str) -> Path:
+        p = self.log_path(run_id, job_key)
         with open(p, "a", newline="") as f:
             f.write(text)
         return p
@@ -287,10 +591,7 @@ class FakeHPC:
         w.writerow(["index", *cols])
         for i, r in enumerate(rows):
             w.writerow([i, *[r.get(c, "") for c in cols]])
-        p = sl / "training_log.csv"
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(buf.getvalue())
-        os.replace(tmp, p)
+        miles_credit().runs.atomic_write(str(sl / "training_log.csv"), buf.getvalue())
 
     def csv_rows(self, run_id: str) -> list[dict[str, Any]]:
         p = Path(self.run_json(run_id)["save_loc"]) / "training_log.csv"
@@ -342,8 +643,7 @@ class FakeHPC:
                "lr": 1e-4}  # fmt: skip
         if proc:
             self.emit(run_id, jk, "proc", "train.epoch", {"epoch": epoch, "row": row})
-        rows = self.csv_rows(run_id) + [row]
-        self.write_csv(run_id, rows)
+        self.write_csv(run_id, self.csv_rows(run_id) + [row])
         ckpt = Path(self.run_json(run_id)["save_loc"]) / "checkpoint.pt"
         ckpt.write_bytes(b"ckpt")
         if proc:
@@ -375,495 +675,19 @@ class FakeHPC:
         for s in list(self.streams):
             s.stalled = True
 
-    # ------------------------------------------------------------------ protocol
-    async def handle(self, verb: str, request: dict[str, Any] | None) -> dict[str, Any]:
-        request = request or {}
-        self.calls.append((verb, request))
-        if verb in self.fail:
-            code, msg, data = (*self.fail[verb], None)[:3]
-            return {"ok": False, "protocol": 1, "error": {"code": code, "message": msg, "fix": None, "data": data}}
-        fn = getattr(self, f"v_{verb}", None)
-        if fn is None:
-            return {"ok": False, "protocol": 1, "error": {"code": "bad_request", "message": f"unknown verb {verb}",
-                                                          "fix": None}}  # fmt: skip
-        try:
-            res = fn(request)
-            if asyncio.iscoroutine(res):
-                res = await res
-        except RemoteErr as e:
-            return {"ok": False, "protocol": 1, "error": {"code": e.code, "message": e.message, "fix": None,
-                                                          "data": e.data}}  # fmt: skip
-        return json.loads(_dumps({"ok": True, "protocol": 1, "result": res}))
-
-    def v_hello(self, req: dict[str, Any]) -> dict[str, Any]:
-        return {"protocol": 1, "credit_version": "fake", "python": "3.12", "host": "fakehost", "user": self.user,
-                "system": self.system, "schedulers": {"pbs": True, "slurm": False}, "pbs_bin": "/opt/pbs/bin",
-                "credit_home": str(self.credit_home), "allowed_roots": [str(self.home)], "repo_root": None,
-                **({"policy": self.policy} if self.policy is not None else {})}  # fmt: skip
-
-    # ---- sync / deltas
-    def v_sync(self, req: dict[str, Any]) -> dict[str, Any]:
-        off = int(req.get("ledger_offset") or 0)
-        data = self.ledger.read_bytes()
-        reset = off > len(data)
-        if reset:
-            off = 0
-        chunk = data[off:]
-        end = chunk.rfind(b"\n") + 1
-        lines = []
-        for line in chunk[:end].splitlines():
-            with contextlib.suppress(ValueError):
-                lines.append(json.loads(line))
-        runs: dict[str, Any] = dict(req.get("runs") or {})
-        for e in lines:
-            if not e.get("removed"):
-                runs.setdefault(e["run_id"], None)
-        progress = req.get("progress", "all")
-        max_bytes = int(req.get("max_bytes") or self.max_bytes_default)
-        deltas = {
-            rid: self.delta(rid, cur, progress=progress, log_tail_bytes=int(req.get("log_tail_bytes") or 65536),
-                            max_bytes=max_bytes, include_run=True)  # fmt: skip
-            for rid, cur in runs.items()
-        }
-        sched: dict[str, Any] = {}
-        if req.get("scheduler", True):
-            for rid in runs:
-                with contextlib.suppress(RemoteErr, FileNotFoundError):
-                    for j in self.run_json(rid)["jobs"]:
-                        js = self.jobs.get(j["job_id"])
-                        if js is None:
-                            sched[j["job_id"]] = {"state": "gone", "raw_state": None}
-                        else:
-                            sched[j["job_id"]] = {k: v for k, v in js.items() if k != "run_id"}
-        out = {"as_of": self.now(), "ledger_offset": off + end, "ledger": lines, "runs": deltas,
-               "scheduler": sched, "scheduler_errors": {}}  # fmt: skip
-        if reset:
-            out["ledger_reset"] = True
-        return out
-
-    def delta(self, run_id: str, cursor: dict[str, Any] | None, progress: str = "all", log_tail_bytes: int = 65536,
-              max_bytes: int = 4 * 1024 * 1024, include_run: bool = True) -> dict[str, Any]:  # fmt: skip
-        cur = json.loads(json.dumps(cursor)) if cursor else {}
-        rd = self.run_dirs().get(run_id)
-        if rd is None or not rd.exists():
-            return {"run": None, "events": [], "csv": None, "logs": {}, "cursor": cursor, "missing": True, "more": False}
-        new_cur: dict[str, Any] = {"run": cur.get("run"), "events": dict(cur.get("events") or {}),
-                                   "csv": cur.get("csv"), "logs": dict(cur.get("logs") or {})}  # fmt: skip
-        out: dict[str, Any] = {"run": None, "events": [], "csv": None, "logs": {}, "missing": False, "more": False,
-                               "csv_pending": False}  # fmt: skip
-        st = (rd / "run.json").stat()
-        rc = cur.get("run")
-        if include_run and (rc is None or rc.get("mtime") != st.st_mtime or rc.get("size") != st.st_size):
-            out["run"] = json.loads((rd / "run.json").read_text())
-            new_cur["run"] = {"mtime": st.st_mtime, "size": st.st_size}
-        budget = max_bytes
-        evs: list[dict[str, Any]] = []
-        for p in sorted((rd / "events").glob("*.jsonl")):
-            start = int(new_cur["events"].get(p.name, 0))
-            raw = p.read_bytes()[start:]
-            pos = start
-            file_evs: list[tuple[int, dict[str, Any], int]] = []
-            for line in raw.split(b"\n")[:-1]:  # last piece is a partial line (or empty)
-                ln = len(line) + 1
-                try:
-                    ev = json.loads(line)
-                except ValueError:
-                    pos += ln
-                    continue
-                ev["file"] = p.name
-                ev["off"] = pos
-                file_evs.append((pos, ev, ln))
-                pos += ln
-            if progress in ("latest", "none"):
-                keep: list[dict[str, Any]] = []
-                last_idx: dict[str, int] = {}
-                for i, (_, ev, _) in enumerate(file_evs):
-                    if ev.get("type") in ("train.progress", "train.vars"):
-                        last_idx[ev["type"]] = i
-                for i, (_, ev, _) in enumerate(file_evs):
-                    if ev.get("type") in ("train.progress", "train.vars"):
-                        if progress == "none" or last_idx.get(ev["type"]) != i:
-                            continue
-                    keep.append(ev)
-                evs += keep
-                new_cur["events"][p.name] = pos
-            else:
-                stop = start
-                for off, ev, ln in file_evs:
-                    if budget - ln < 0 and evs:
-                        out["more"] = True
-                        break
-                    budget -= ln
-                    evs.append(ev)
-                    stop = off + ln
-                new_cur["events"][p.name] = stop
-        evs.sort(key=lambda e: (e.get("ts") or "", e["file"], e["off"]))
-        out["events"] = evs
-        # csv
-        rj = json.loads((rd / "run.json").read_text())
-        csvp = Path(rj["save_loc"]) / "training_log.csv"
-        if csvp.exists():
-            cst = csvp.stat()
-            cc = cur.get("csv") or {}
-            text = csvp.read_text()
-            age = datetime.now().timestamp() - cst.st_mtime
-            changed = cc.get("size") != cst.st_size or cc.get("mtime") != cst.st_mtime
-            if changed and not (text.endswith("\n") and age >= self.csv_settle_s):
-                out["csv_pending"] = True  # withheld until it settles (remote-protocol.md "RunDelta")
-            elif changed:
-                lines = text.splitlines()
-                header, body = lines[0], lines[1:]
-                hsha = _sha(header.encode())
-                fsha = _sha(body[0].encode()) if body else None
-                reset = (cc.get("header_sha") not in (None, hsha) or (cc.get("first_row_sha") not in (None, fsha))
-                         or len(body) < int(cc.get("rows") or 0))  # fmt: skip
-                first = 0 if reset else int(cc.get("rows") or 0)
-                cols = next(csv.reader([header]))
-                rows = [[_num(x) for x in r] for r in csv.reader(body[first:])]
-                out["csv"] = {"columns": cols, "rows": rows, "first_row": first, "reset": reset}
-                new_cur["csv"] = {"rows": len(body), "size": cst.st_size, "mtime": cst.st_mtime, "header_sha": hsha,
-                                  "first_row_sha": fsha}  # fmt: skip
-        # logs
-        for j in rj.get("jobs") or []:
-            jk = j["job_key"]
-            lp = Path(rj["target"]["log_dir"]) / f"{jk}.log"
-            if not lp.exists():
-                continue
-            lc = new_cur["logs"].get(jk) or {}
-            entry = read_log(lp, int(lc.get("off") or 0) if lc.get("path") == str(lp) else 0, log_tail_bytes)
-            if entry is None:
-                continue
-            out["logs"][jk] = entry
-            new_cur["logs"][jk] = {"path": str(lp), "off": entry["offset"], "size": lp.stat().st_size}
-        out["cursor"] = new_cur
-        return out
-
-    # ---- follow
-    def v_follow(self, req: dict[str, Any]) -> dict[str, Any]:  # pragma: no cover - streaming only
-        raise RemoteErr("bad_request", "follow is a streaming verb")
-
-    # ---- files
-    def _check_path(self, path: str) -> Path:
-        p = Path(path).resolve()
-        if not str(p).startswith(str(self.root.resolve())):
-            raise RemoteErr("forbidden_path", f"{path} is outside the allowed roots")
-        return p
-
-    def v_read(self, req: dict[str, Any]) -> dict[str, Any]:
-        p = self._check_path(req["path"])
-        if not p.is_file():
-            raise RemoteErr("not_found", f"{p} not found")
-        b = p.read_bytes()
-        off, ln = int(req.get("offset") or 0), int(req.get("length") or 1048576)
-        part = b[off : off + ln]
-        try:
-            data, enc = part.decode("utf-8"), "utf-8"
-        except UnicodeDecodeError:
-            import base64
-
-            data, enc = base64.b64encode(part).decode(), "base64"
-        return {"path": str(p), "size": len(b), "mtime": p.stat().st_mtime, "sha256": _sha(b), "offset": off,
-                "data": data, "encoding": enc, "eof": off + len(part) >= len(b)}  # fmt: skip
-
-    def v_ls(self, req: dict[str, Any]) -> dict[str, Any]:
-        p = self._check_path(req["path"])
-        if not p.is_dir():
-            raise RemoteErr("not_found", f"{p} not found")
-        ents = []
-        for c in sorted(p.iterdir()):
-            if fnmatch.fnmatch(c.name, req.get("pattern") or "*"):
-                st = c.stat()
-                ents.append({"name": c.name, "type": "dir" if c.is_dir() else "file", "size": st.st_size,
-                             "mtime": st.st_mtime})  # fmt: skip
-        lim = int(req.get("limit") or 1000)
-        return {"path": str(p), "entries": ents[:lim], "truncated": len(ents) > lim}
-
-    def v_write(self, req: dict[str, Any]) -> dict[str, Any]:
-        p = self._check_path(req["path"])
-        if p.suffix not in (".yml", ".yaml"):
-            raise RemoteErr("forbidden_path", "write accepts only .yml/.yaml")
-        cur = _sha(p.read_bytes()) if p.exists() else None
-        if cur != req.get("if_sha256"):
-            raise RemoteErr("conflict", f"{p}: sha256 is {cur}, expected {req.get('if_sha256')}")
-        p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(p.suffix + ".tmp")
-        tmp.write_text(req["text"])
-        os.replace(tmp, p)
-        return {"path": str(p), "sha256": _sha(p.read_bytes())}
-
-    def v_logs(self, req: dict[str, Any]) -> dict[str, Any]:
-        rj = self.run_json(req["run_id"])
-        jobs = rj.get("jobs") or []
-        jk = req.get("job_key")
-        cands = [j["job_key"] for j in jobs if jk in (None, j["job_key"])]
-        for k in reversed(cands):
-            lp = Path(rj["target"]["log_dir"]) / f"{k}.log"
-            if lp.exists():
-                size = lp.stat().st_size
-                e = read_log(lp, max(0, size - int(req.get("tail_bytes") or 65536)), 1 << 30)
-                text = (e or {}).get("text", "")
-                if req.get("grep"):
-                    rx = re.compile(req["grep"])
-                    text = "".join(line + "\n" for line in text.splitlines() if rx.search(line))
-                return {"job_key": k, "path": str(lp), "text": text, "current_frame": (e or {}).get("current_frame"),
-                        "offset": (e or {}).get("offset", size)}  # fmt: skip
-        return {"job_key": None, "path": None, "text": "", "current_frame": None, "offset": None}
-
-    def v_history(self, req: dict[str, Any]) -> dict[str, Any]:
-        rd = self.run_dir(req["run_id"])
-        evs = []
-        for p in sorted((rd / "events").glob("*.proc.jsonl")):
-            for line in p.read_text().splitlines():
-                with contextlib.suppress(ValueError):
-                    ev = json.loads(line)
-                    if ev.get("type") == "train.progress":
-                        evs.append(ev)
-        t0, t1 = parse_ts(req.get("t0")), parse_ts(req.get("t1"))
-        evs = [e for e in evs if (t0 is None or parse_ts(e["ts"]) >= t0) and (t1 is None or parse_ts(e["ts"]) <= t1)]
-        evs.sort(key=lambda e: e["ts"])
-        fields = req.get("fields") or ["loss.mean"]
-        n = max(1, int(req.get("buckets") or 1500))
-        if not evs:
-            return {"t": [], "fields": {f: {"min": [], "mean": [], "max": []} for f in fields}, "points": 0}
-        ta, tb = parse_ts(evs[0]["ts"]), parse_ts(evs[-1]["ts"])
-        span = max((tb - ta).total_seconds(), 1e-9)  # type: ignore[operator]
-        buckets: dict[int, list[dict[str, Any]]] = {}
-        for e in evs:
-            i = min(n - 1, int((parse_ts(e["ts"]) - ta).total_seconds() / span * n))  # type: ignore[operator]
-            buckets.setdefault(i, []).append(e)
-        t, out = [], {f: {"min": [], "mean": [], "max": []} for f in fields}
-        for i in sorted(buckets):
-            b = buckets[i]
-            t.append(b[-1]["ts"])
-            for f in fields:
-                vals = [v for v in (_dig(e["data"], f) for e in b) if isinstance(v, (int, float))]
-                out[f]["min"].append(min(vals) if vals else None)
-                out[f]["mean"].append(sum(vals) / len(vals) if vals else None)
-                out[f]["max"].append(max(vals) if vals else None)
-        return {"t": t, "fields": out, "points": len(evs)}
-
-    def v_cancel(self, req: dict[str, Any]) -> dict[str, Any]:
-        rid = req["run_id"]
-        scope = req.get("scope", "all")
-        rj = self.run_json(rid)
-        cancelled = []
-        for j in rj["jobs"]:
-            js = self.jobs.get(j["job_id"])
-            if js is None or js["state"] in FINAL_JOB:
-                continue
-            if scope == "pending" and js["state"] == "running":
-                continue
-            if js["state"] == "running":
-                self.emit(rid, j["job_key"], "script", "job.signaled", {"signal": "TERM"})
-                js.update(state="finished", raw_state="F", exit_status=271)
-            else:
-                js.update(state="gone", raw_state=None)
-            cancelled.append(j["job_id"])
-        self.emit(rid, None, "submit", "run.cancelled", {"scope": scope, "job_ids": cancelled})
-        rj["cancelled"] = {"at": self.now(), "scope": scope, "job_ids": cancelled}
-        self._write_run_json(rid, rj)
-        return {"cancelled": cancelled, "errors": {}}
-
-    def v_plan(self, req: dict[str, Any]) -> dict[str, Any]:
-        cfgp = self._check_path(req["config"])
-        if not cfgp.exists():
-            raise RemoteErr("not_found", f"{cfgp} not found")
-        conf = yaml.safe_load(cfgp.read_text()) or {}
-        opts = req.get("options") or {}
-        run_id = req.get("run_id") or f"{req['kind']}-{self.clock().strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(2)}"
-        save_loc = str(conf.get("save_loc") or self.home / "runs" / run_id)
-        tr = conf.get("trainer") or {}
-        n_jobs = int(opts.get("chain") or opts.get("jobs") or 1)
-        scripts = [f"#!/bin/bash\n# {run_id} job {i}\nexport CREDIT_RUN_ID={run_id}\n" for i in range(1, n_jobs + 1)]
-        request = {**req, "run_id": run_id}
-        plan = {
-            "run_id": run_id, "run_dir": f"{save_loc}/.credit/runs/{run_id}", "kind": req["kind"],
-            "config": str(cfgp), "config_sha256": _sha(cfgp.read_bytes()), "save_loc": save_loc,
-            "name": Path(save_loc).name,
-            "target": {"scheduler": req.get("scheduler", "pbs"), "cluster": req.get("cluster"),
-                       "gpus": opts.get("gpus") or 4, "nodes": opts.get("nodes") or 1,
-                       "walltime": opts.get("walltime") or "01:00:00", "log_dir": f"{save_loc}/logs"},
-            "epochs_total": tr.get("epochs"), "epochs_per_job": tr.get("num_epoch"),
-            "jobs": [{"index": i + 1, "script": s, "config": str(cfgp), "depends_on_index": i or None}
-                     for i, s in enumerate(scripts)],
-            "warnings": [], "gpu_hours_estimate": 4.0 * n_jobs,
-            "cli": f"credit submit -c {cfgp} --chain {n_jobs}",
-            "request": request, "scripts_sha256": [_sha(s.encode()) for s in scripts], "log_dir": f"{save_loc}/logs",
-        }  # fmt: skip
-        if opts.get("resume_from"):
-            plan["parent_run_id"] = opts["resume_from"]
-        return {"plan": plan}
-
-    def v_submit(self, req: dict[str, Any]) -> dict[str, Any]:
-        r = req["request"]
-        replanned = self.v_plan(r)["plan"]
-        if replanned["config_sha256"] != req.get("config_sha256") or replanned["scripts_sha256"] != req.get(
-            "scripts_sha256"
-        ):
-            raise RemoteErr("conflict", "config or scripts changed since planning")
-        rid = r["run_id"]
-        if rid in self.run_dirs():
-            rj = self.run_json(rid)
-            return {"run_id": rid, "run_dir": str(self.run_dir(rid)),
-                    "jobs": [{k: j[k] for k in ("index", "job_id", "job_key")} for j in rj["jobs"]],
-                    "errors": [], "already_submitted": True}  # fmt: skip
-        tr = replanned
-        self.create_run(kind=r["kind"], name=tr["name"], jobs=len(tr["jobs"]), epochs_total=tr["epochs_total"],
-                        epochs_per_job=tr["epochs_per_job"], scheduler=r.get("scheduler", "pbs"),
-                        created_by=req.get("created_by", "mcp"), save_loc=tr["save_loc"], run_id=rid,
-                        parent_run_id=tr.get("parent_run_id"))  # fmt: skip
-        rj = self.run_json(rid)
-        return {"run_id": rid, "run_dir": str(self.run_dir(rid)),
-                "jobs": [{k: j[k] for k in ("index", "job_id", "job_key")} for j in rj["jobs"]], "errors": []}  # fmt: skip
-
-    def v_adopt(self, req: dict[str, Any]) -> dict[str, Any]:
-        sl = self._check_path(req["save_loc"])
-        rid = self.create_run(kind=req.get("kind") or "train", name=req.get("name") or sl.name, jobs=0,
-                              save_loc=str(sl), created_by="mcp")  # fmt: skip
-        return {"run_id": rid, "run_dir": str(self.run_dir(rid))}
-
-    def v_check(self, req: dict[str, Any]) -> dict[str, Any]:
-        text = req.get("yaml")
-        if text is None and req.get("config"):
-            text = self._check_path(req["config"]).read_text()
-        findings = []
-        try:
-            conf = yaml.safe_load(text or "") or {}
-            if "trainer" not in conf:
-                findings.append({"severity": "warning", "where": "trainer", "message": "no trainer block", "fix": None})
-        except yaml.YAMLError as e:
-            findings.append({"severity": "error", "where": "yaml", "message": str(e), "fix": None})
-        return {"report": {"config": req.get("config"), "errors": sum(f["severity"] == "error" for f in findings),
-                           "warnings": sum(f["severity"] == "warning" for f in findings), "findings": findings},
-                "derived": {"n_jobs": 1}}  # fmt: skip
-
-    def v_components(self, req: dict[str, Any]) -> dict[str, Any]:
-        kinds = {"models": ["wxformer", "fuxi"], "trainers": ["era5-gen2"], "datasets": ["era5"], "preblocks": [],
-                 "postblocks": [], "losses": ["mse"], "metrics": ["rmse"]}  # fmt: skip
-        if req.get("key"):
-            return {"kind": req.get("kind"), "key": req["key"], "class": "Fake", "module": "credit.fake", "doc": "",
-                    "params": [{"name": "dim", "default": 64, "annotation": "int", "required": False}]}  # fmt: skip
-        if req.get("kind"):
-            return {"kinds": {req["kind"]: kinds.get(req["kind"], [])}}
-        return {"kinds": kinds}
-
-    def v_build_config(self, req: dict[str, Any]) -> dict[str, Any]:
-        text = yaml.safe_dump(req.get("state") or {}, sort_keys=False)
-        return {"yaml": text, "path": req.get("path"), "written": False}
-
-    def v_docs(self, req: dict[str, Any]) -> dict[str, Any]:
-        pages = {"quickstart": "# Quickstart\n", "training": "# Training\n"}
-        if req.get("page"):
-            if req["page"] not in pages:
-                raise RemoteErr("not_found", f"no page {req['page']}")
-            return {"page": req["page"], "text": pages[req["page"]]}
-        return {"pages": sorted(pages)}
-
-    def v_examples(self, req: dict[str, Any]) -> dict[str, Any]:
-        ex = {"smoke": "# smoke example\ntrainer:\n  epochs: 2  # total\n  num_epoch: 1\n"}
-        if req.get("name"):
-            if req["name"] not in ex:
-                raise RemoteErr("not_found", f"no example {req['name']}")
-            return {"name": req["name"], "text": ex[req["name"]]}
-        return {"examples": sorted(ex)}
-
-    def v_convert(self, req: dict[str, Any]) -> dict[str, Any]:
-        raise RemoteErr("unsupported", "convert is not supported by the fake")
-
-    def v_render(self, req: dict[str, Any]) -> dict[str, Any]:
-        raise RemoteErr("unsupported", "render is not supported by the fake")
-
-    def v_diagnose(self, req: dict[str, Any]) -> dict[str, Any]:
-        rj = self.run_json(req["run_id"])
-        jobs = rj.get("jobs") or []
-        jk = req.get("job_key") or (jobs[-1]["job_key"] if jobs else None)
-        for j in reversed(jobs):
-            if (Path(rj["target"]["log_dir"]) / f"{j['job_key']}.log").exists() and req.get("job_key") is None:
-                jk = j["job_key"]
-                break
-        text = ""
-        if jk:
-            lp = Path(rj["target"]["log_dir"]) / f"{jk}.log"
-            if lp.exists():
-                text = lp.read_text(errors="replace")
-        tb = None
-        i = text.rfind("Traceback (most recent call last):")
-        if i >= 0:
-            tb = text[i:]
-        banners = [line.strip() for line in text.splitlines()
-                   if any(k in line for k in ("DATA LOADING HANG DETECTED", "CUDA out of memory",
-                                              "RendezvousConnectionError"))]  # fmt: skip
-        js = self.jobs.get(next((j["job_id"] for j in jobs if j["job_key"] == jk), ""), {})
-        return {"job_key": jk, "exit_status": js.get("exit_status"), "signal": None, "traceback": tb,
-                "banners": banners, "excerpt": text[-2000:]}  # fmt: skip
-
-    def v_outputs(self, req: dict[str, Any]) -> dict[str, Any]:
-        rj = self.run_json(req["run_id"])
-        sl = Path(rj["save_loc"])
-        cps = [{"path": str(p), "size": p.stat().st_size, "mtime": p.stat().st_mtime} for p in sorted(sl.glob("*.pt"))]
-        return {"checkpoints": cps, "forecast_dir": None, "files": [], "truncated": False}
-
-
-def _num(x: str) -> Any:
-    try:
-        v = float(x)
-    except ValueError:
-        return x
-    return _sanitize(v)
-
-
-def _dig(d: Any, path: str) -> Any:
-    for k in path.split("."):
-        if not isinstance(d, dict):
-            return None
-        d = d.get(k)
-    return d
-
-
-def read_log(path: Path, off: int, cap: int) -> dict[str, Any] | None:
-    """Log reading per remote-protocol.md "Log text" (None when there is nothing new)."""
-    b = path.read_bytes()
-    reset = False
-    if len(b) < off:
-        off, reset = 0, True
-    data = b[off:]
-    base = off
-    truncated = False
-    if len(data) > cap:
-        skip = len(data) - cap
-        data = data[skip:]
-        base += skip
-        truncated = True
-        cands = [i for i in (data.find(b"\n"), data.find(b"\r")) if i >= 0]
-        if cands:  # drop the first partial segment
-            c = min(cands)
-            data = data[c + 1 :]
-            base += c + 1
-    if not data and not reset:
-        return None
-    last = max(data.rfind(b"\n"), data.rfind(b"\r"))
-    consumed = data[: last + 1] if last >= 0 else b""
-    new_off = base + len(consumed)
-    text = consumed.decode("utf-8", "replace").replace("\r\n", "\n")
-    complete = text.split("\n")[:-1]
-    out_text = "".join(line.rsplit("\r", 1)[-1] + "\n" for line in complete)
-    whole = data.decode("utf-8", "replace").replace("\r\n", "\n")
-    after_nl = whole[whole.rfind("\n") + 1 :]
-    frame = None
-    if "\r" in after_nl:
-        frame = after_nl.rsplit("\r", 1)[-1] or after_nl.rstrip("\r").rsplit("\r", 1)[-1] or None
-    frame = frame[-4096:] if frame else None
-    if not out_text and frame is None and not reset and new_off == off:
-        return None
-    return {"path": str(path), "text": out_text, "current_frame": frame, "offset": new_off, "truncated": truncated,
-            "reset": reset}  # fmt: skip
-
 
 class FakeStream(Stream):
+    """``follow``: a thin fake of ``credit.remote.follow``'s loop over the real ``_delta.run_delta``.
+
+    The real loop blocks a thread on stdin and reads process-wide state for its whole life, so it can't share the
+    process with other FakeHPCs; this one runs each tick inside ``FakeHPC.scope`` and handles control messages as
+    ``follow`` does (``runs``/``add``/``remove``/``interval_s``/``log_tail_bytes``)."""
+
     def __init__(self, hpc: FakeHPC):
         self.hpc = hpc
         self.queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
         self.cursors: dict[str, Any] = {}
+        self.entries: dict[str, Any] = {}
         self.interval_s = 2.0
         self.log_tail_bytes = 16384
         self.task: asyncio.Task | None = None
@@ -872,53 +696,70 @@ class FakeStream(Stream):
         self._rc: int | None = None
         self.controls: list[dict[str, Any]] = []
         hpc.streams.append(self)
+        self._put({"type": "hello", "protocol": 1, "ts": hpc.now()})
+
+    def _put(self, obj: dict[str, Any]) -> None:
+        self.queue.put_nowait(json.loads(json.dumps(miles_credit().runs.jsonable(obj), allow_nan=False)))
+
+    def _error(self, run_id: str | None, code: str, message: str) -> None:
+        self._put({"type": "error", "run_id": run_id, "error": {"code": code, "message": message, "fix": None}})
 
     async def send(self, obj: dict[str, Any]) -> None:
         if self.closed:
             raise TransportError("crashed", "stream closed")
         self.controls.append(obj)
-        if "runs" in obj:
-            self.cursors = dict(obj["runs"])
-            self.interval_s = float(obj.get("interval_s") or self.interval_s)
-            self.log_tail_bytes = int(obj.get("log_tail_bytes") or self.log_tail_bytes)
-            await self.queue.put({"type": "hello", "protocol": 1, "ts": self.hpc.now()})
+        if not isinstance(obj, dict):
+            self._error(None, "bad_request", "bad control message")
+            return
+        with self.hpc.scope() as mc:
+            index = mc.runs.ledger_index()
+        for run_cursors in (obj.get("runs") or {}, obj.get("add") or {}):
+            for run_id, cursor in run_cursors.items():
+                if run_id not in index:
+                    self._error(run_id, "not_found", f"no run {run_id!r} in the ledger")
+                    continue
+                self.entries[run_id], self.cursors[run_id] = index[run_id], cursor
+        for run_id in obj.get("remove") or []:
+            self.cursors.pop(run_id, None)
+            self.entries.pop(run_id, None)
+        if obj.get("interval_s"):
+            self.interval_s = max(0.2, float(obj["interval_s"]))
+        if obj.get("log_tail_bytes"):
+            self.log_tail_bytes = int(obj["log_tail_bytes"])
+        if self.task is None:
             self.task = asyncio.create_task(self._loop())
-        if "add" in obj:
-            self.cursors.update(obj["add"])
-        if "remove" in obj:
-            for r in obj["remove"]:
-                self.cursors.pop(r, None)
-        if "interval_s" in obj and "runs" not in obj:
-            self.interval_s = float(obj["interval_s"])
+
+    def _tick(self) -> dict[str, Any]:
+        frame = {}
+        with self.hpc.scope() as mc:
+            for run_id in list(self.cursors):
+                try:
+                    delta, _ = mc.delta.run_delta(self.entries[run_id], self.cursors[run_id], "all",
+                                                  self.log_tail_bytes, [4 << 20])  # fmt: skip
+                except Exception as exc:  # noqa: BLE001 - as follow: one bad run must not end the stream
+                    self._error(run_id, "internal", f"{type(exc).__name__}: {exc}")
+                    continue
+                self.cursors[run_id] = delta["cursor"]
+                if mc.delta.delta_changed(delta):
+                    frame[run_id] = delta
+                if delta["missing"]:  # reported once, then dropped
+                    self.cursors.pop(run_id, None)
+                    self.entries.pop(run_id, None)
+        return frame
 
     async def _loop(self) -> None:
-        last_frame = asyncio.get_running_loop().time()
+        last_sent = asyncio.get_running_loop().time()
         while not self.closed:
+            if not self.stalled:
+                frame = self._tick()
+                now = asyncio.get_running_loop().time()
+                if frame:
+                    self._put({"type": "frame", "ts": self.hpc.now(), "runs": frame})
+                    last_sent = now
+                elif now - last_sent >= self.hpc.ping_s:
+                    self._put({"type": "ping", "ts": self.hpc.now()})
+                    last_sent = now
             await asyncio.sleep(self.interval_s)
-            if self.closed:
-                return
-            if self.stalled:
-                continue
-            runs: dict[str, Any] = {}
-            for rid, cur in list(self.cursors.items()):
-                try:
-                    d = self.hpc.delta(rid, cur, progress="all", log_tail_bytes=self.log_tail_bytes)
-                except RemoteErr as e:
-                    await self.queue.put({"type": "error", "run_id": rid, "error": {"code": e.code,
-                                                                                   "message": e.message}})  # fmt: skip
-                    continue
-                d.pop("more", None)
-                d.pop("csv_pending", None)
-                if d["run"] or d["events"] or d["csv"] or d["logs"]:
-                    runs[rid] = d
-                self.cursors[rid] = d["cursor"]
-            now = asyncio.get_running_loop().time()
-            if runs:
-                await self.queue.put(json.loads(_dumps({"type": "frame", "ts": self.hpc.now(), "runs": runs})))
-                last_frame = now
-            elif now - last_frame >= self.hpc.ping_s:
-                await self.queue.put({"type": "ping", "ts": self.hpc.now()})
-                last_frame = now
 
     def drop(self) -> None:
         self.closed = True

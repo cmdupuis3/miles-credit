@@ -9,11 +9,12 @@ from pathlib import Path
 
 import pytest
 
+from credit_mcp.core.fake import miles_credit_checkout
 from credit_mcp.core.service import Service
 from credit_mcp.core.settings import HostProfile
 from credit_mcp.core.transport import LocalTransport
 
-REPO = Path(__file__).resolve().parents[3] / "miles-credit"
+REPO = miles_credit_checkout()  # ../miles-credit, or $CREDIT_MILES_CREDIT (the fake HPC uses the same one)
 FAKE_TRAINER = Path(__file__).with_name("fake_trainer.py")
 
 

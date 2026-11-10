@@ -16,10 +16,8 @@ def studio(svc):
 
 
 async def _plan(svc, hpc):
-    cfg = hpc.home / "exp" / "config.yml"
-    cfg.parent.mkdir(parents=True, exist_ok=True)
-    cfg.write_text(f"save_loc: {hpc.home / 'exp'}\ntrainer:\n  epochs: 4\n  num_epoch: 2\n")
-    return await svc.plan_run("train", str(cfg), options={"chain": 2})
+    cfg = hpc.write_config(hpc.home / "exp" / "config.yml", epochs=4, num_epoch=2)
+    return await svc.plan_run("train", str(cfg), cluster="derecho", options={"chain": 2})
 
 
 async def test_approve_runs_the_action_once(studio, hpc):
@@ -149,8 +147,10 @@ async def test_a_per_plan_refusal_is_known_by_its_kind_not_its_message(studio, h
     assert res["state"] == "failed"
 
 
-async def test_plan_budget_is_none_without_a_policy(studio, hpc):
-    assert (await _plan(studio, hpc)).budget is None  # the fake's hello has no policy by default
+async def test_plan_budget_has_no_limits_without_budgets(studio, hpc):
+    # credit.remote's hello always reports a policy; with no budgets in remote.yaml it has no limits.
+    b = (await _plan(studio, hpc)).budget
+    assert b is not None and b.per_plan is None and b.per_day is None and not b.over_plan and not b.over_day
 
 
 async def test_the_approval_card_carries_the_plans_budget(studio, hpc):

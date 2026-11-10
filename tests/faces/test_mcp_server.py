@@ -318,7 +318,7 @@ async def test_plot_returns_images(studio, world, hpc, monkeypatch) -> None:
         png.write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(range(256)))
         return {"files": [str(png)]}
 
-    monkeypatch.setattr(hpc, "v_render", render)
+    monkeypatch.setitem(hpc.verbs, "render", render)  # credit.remote's render is `unsupported` for real
     async with Client(build_server(studio)) as c:
         r = await c.call_tool("plot_fields", {"run_id": world.train, "fields": ["VAR_2T"]})
     assert not r.is_error, r.content[0].text
@@ -565,7 +565,8 @@ async def test_start_run_confirms_when_client_can_elicit(studio, world, hpc) -> 
         plan = await _plan(c, world)
         r = await c.call_tool("start_run", {"plan_id": plan["plan_id"]})
     assert not r.is_error, r.content[0].text
-    assert answer.asked and answer.asked[0].startswith("Submit 2 jobs, ~8 GPU-hours, to derecho?")
+    assert answer.asked and answer.asked[0].startswith(
+        "Submit 2 jobs, ~8 GPU-hours, to derecho/main@desched1 (account NAML0001)?")
     assert len(submitted(hpc)) == 1
 
 
@@ -640,7 +641,7 @@ async def test_run_results_keep_headline_epoch_metrics_only(studio, world, hpc) 
 async def test_large_binary_refused(studio, world) -> None:
     path = f"{world.exp}/checkpoint.pt"
     with open(path, "wb") as f:
-        f.write(b"\xff" * 200_000)
+        f.write(b"\0" + b"\xff" * 200_000)  # credit.remote reads a file as binary when its first 8 KiB has a NUL
     async with Client(build_server(studio)) as c:
         r = await c.call_tool("read_file", {"path": path})
     assert r.is_error and r.structured_content["error"]["code"] == "too_large"
@@ -649,15 +650,16 @@ async def test_large_binary_refused(studio, world) -> None:
 
 async def test_cli_strings(studio, world, hpc, monkeypatch) -> None:
     repo = "/glade/u/home/u/miles-credit"
-    hello = hpc.v_hello
-    monkeypatch.setattr(hpc, "v_hello", lambda req: {**hello(req), "repo_root": repo})
+    hello = hpc.verbs["hello"]
+    monkeypatch.setitem(hpc.verbs, "hello", lambda req: {**hello(req), "repo_root": repo})
     rid = hpc.create_run(scheduler="slurm", jobs=2)
     hpc.start_job(rid, 1)
     await studio.sync()
     jobs = [j["job_id"] for j in hpc.run_json(rid)["jobs"]]
     async with Client(build_server(studio), elicitation_callback=say_yes) as c:
         r = await c.call_tool("cancel_run", {"run_id": rid})
-        assert r.structured_content["cli"] == f"scancel {' '.join(jobs)}"
+        # credit.remote cancels the last job first (so deleting a parent can't drop its afterok dependents first)
+        assert r.structured_content["cli"] == f"scancel {' '.join(reversed(jobs))}"
         r = await c.call_tool("copy_template", {"name": "smoke", "dest": f"{world.exp}/my exp.yml"})
         assert r.structured_content["cli"] == f"cp {repo}/config/gen_2/examples/smoke '{world.exp}/my exp.yml'"
         r = await c.call_tool("get_run_logs", {"run_id": world.train, "grep": "a b|c"})

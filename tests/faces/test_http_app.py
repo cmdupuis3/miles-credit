@@ -124,7 +124,7 @@ def test_bad_host_rejected(tmp_path, hpc) -> None:
 
 
 def test_foreign_origin_refused_on_post(client: TestClient, world) -> None:
-    body = {"kind": "train", "config": world.cfg}
+    body = {"kind": "train", "config": world.cfg, "cluster": "derecho"}
     r = client.post("/api/plans", json=body, headers={**AUTH, "Origin": "https://evil.example"})
     assert r.status_code == 403
     r = client.post("/api/plans", json=body, headers={**AUTH, "Origin": BASE})
@@ -189,8 +189,8 @@ def test_api_plan_error_names_the_field(client: TestClient, world, hpc) -> None:
 
 
 def test_api_plan_start(client: TestClient, world, hpc) -> None:
-    plan = client.post("/api/plans", json={"kind": "train", "config": world.cfg, "options": {"gpus": 4}},
-                       headers=AUTH).json()
+    plan = client.post("/api/plans", json={"kind": "train", "config": world.cfg, "cluster": "derecho",
+                                           "options": {"gpus": 4}}, headers=AUTH).json()
     assert plan["plan_id"].startswith("plan-")
     r = client.post(f"/api/plans/{plan['plan_id']}/start", headers=AUTH)
     assert r.status_code == 403 and r.json()["error"]["code"] == "approval_required"  # the token can't spend (S4)
@@ -516,7 +516,8 @@ def test_without_a_build_the_placeholder_is_served(service, tmp_path) -> None:
 
 
 def test_start_passes_a_typed_confirmation_from_the_session_only(client: TestClient, world, hpc) -> None:
-    plan = client.post("/api/plans", json={"kind": "train", "config": world.cfg}, headers=AUTH).json()
+    plan = client.post("/api/plans", json={"kind": "train", "config": world.cfg, "cluster": "derecho"},
+                       headers=AUTH).json()
     r = client.post(f"/api/plans/{plan['plan_id']}/start", headers=AUTH, json={"confirm_gpu_hours": 56})
     assert r.status_code == 403  # the token can't spend, typed confirmation or not
     browser_session(client)

@@ -247,3 +247,7 @@ uv pip install --python .venv/bin/python -e ".[dev]"
   `local` scheduler and a fake trainer.
 - **`tests/faces`** covers the MCP and HTTP faces, both against a fake service and against the real core with a
   fake HPC.
+- The fake HPC (`credit_mcp.core.fake`, used by `tests/core` and `tests/faces`) runs the real `credit.remote` verbs
+  in-process over a real on-disk layout, faking only the scheduler, the clock and the torch-only verbs (`check`,
+  `components`, `build_config`). It needs miles-credit: installed, or checked out at `../miles-credit` (or
+  `$CREDIT_MILES_CREDIT`).

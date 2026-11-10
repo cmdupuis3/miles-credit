@@ -56,7 +56,7 @@ async def test_log_appends_carry_contiguous_offsets_and_the_read_knows_its_own(s
     first, second = [e["data"] for e in svc.cache.events_of(rid, ["log.appended"])]
     assert first["start"] is None and first["offset"] == len(b"boot\n")  # the first read starts nothing
     assert second["start"] == first["offset"] and second["offset"] == len(b"boot\nepoch 0\n")
-    assert second["path"] == first["path"] and second["path"].endswith(f"{jk}.log")
+    assert second["path"] == first["path"] and second["path"].endswith(f"/{jk}.desched1.OU")  # PBS's -k eod name
     logs = await svc.get_logs(rid)
     assert logs.text == "boot\nepoch 0\n" and logs.offset == second["offset"]
     assert (await svc.get_logs(rid, grep="boot")).offset is None  # a filtered read isn't a cursor
@@ -318,10 +318,9 @@ async def test_submit_failed_and_unconfirmed_intent_are_surfaced(svc, hpc):
 
 
 async def test_structured_submit_errors(svc, hpc, monkeypatch):
-    cfg = hpc.home / "c.yml"
-    cfg.write_text("trainer:\n  epochs: 4\n  num_epoch: 2\n")
-    plan = await svc.plan_run("train", str(cfg), options={"chain": 2})
-    orig = hpc.v_submit
+    cfg = hpc.write_config(hpc.home / "c.yml", epochs=4, num_epoch=2)
+    plan = await svc.plan_run("train", str(cfg), cluster="derecho", options={"chain": 2})
+    orig = hpc.verbs["submit"]
 
     def partial(req):
         out = orig(req)
@@ -329,7 +328,7 @@ async def test_structured_submit_errors(svc, hpc, monkeypatch):
                                           "message": "intent without job id"}]
         return out
 
-    monkeypatch.setattr(hpc, "v_submit", partial)
+    monkeypatch.setitem(hpc.verbs, "submit", partial)
     snap = await svc.start_run(plan.plan_id)
     assert snap.error["code"] == "partial_submit" and snap.error["index"] == 2
     assert snap.error["errors"] == ["qsub warning", "intent without job id"]
@@ -339,9 +338,8 @@ async def test_structured_submit_errors(svc, hpc, monkeypatch):
 
 # ---- N1: submit timeout, uncertain submits, submit in progress ----------------------------------------------------
 async def _plan(svc, hpc, chain=3):
-    cfg = hpc.home / "sub.yml"
-    cfg.write_text("trainer:\n  epochs: 6\n  num_epoch: 2\n")
-    return await svc.plan_run("train", str(cfg), options={"chain": chain})
+    cfg = hpc.write_config(hpc.home / "sub.yml", epochs=6, num_epoch=2)
+    return await svc.plan_run("train", str(cfg), cluster="derecho", options={"chain": chain})
 
 
 async def test_submit_timeout_scales_with_jobs(svc, hpc, monkeypatch):

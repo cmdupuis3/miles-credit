@@ -36,10 +36,8 @@ async def test_no_hosts_configured(tmp_path):
 
 
 async def test_plan_start_ttl_and_idempotent_submit(svc, hpc):
-    cfg = hpc.home / "exp" / "config.yml"
-    cfg.parent.mkdir(parents=True)
-    cfg.write_text(f"save_loc: {hpc.home / 'exp'}\ntrainer:\n  epochs: 4\n  num_epoch: 2\n")
-    plan = await svc.plan_run("train", str(cfg), options={"chain": 2, "created_by": "gui"})
+    cfg = hpc.write_config(hpc.home / "exp" / "config.yml", epochs=4, num_epoch=2)
+    plan = await svc.plan_run("train", str(cfg), cluster="derecho", options={"chain": 2, "created_by": "gui"})
     assert plan.plan_id.startswith("plan-") and len(plan.plan_id) == 17
     assert plan.request["run_id"] == plan.run_id and len(plan.scripts_sha256) == 2
     assert "created_by" not in plan.request["options"]
@@ -51,22 +49,21 @@ async def test_plan_start_ttl_and_idempotent_submit(svc, hpc):
         await svc.start_run(plan.plan_id)
     assert e.value.code == "plan_expired"
     # A retried submit (plan stored again) is idempotent on HPC.
-    svc.cache.put_plan("plan-aaaaaaaaaaaa", "fake", hpc.v_plan(plan.request)["plan"], 4e9)
+    svc.cache.put_plan("plan-aaaaaaaaaaaa", "fake", hpc.verb("plan", plan.request)["plan"], 4e9)
     again = await svc.start_run("plan-aaaaaaaaaaaa")
     assert again.run_id == plan.run_id and any("already" in n for n in again.health_notes)
 
 
 async def test_plan_expiry_and_conflict(svc, hpc):
-    cfg = hpc.home / "c.yml"
-    cfg.write_text("trainer:\n  epochs: 2\n  num_epoch: 1\n")
+    cfg = hpc.write_config(hpc.home / "c.yml", epochs=2, num_epoch=1)
     svc.planner.ttl_s = -1
-    plan = await svc.plan_run("train", str(cfg))
+    plan = await svc.plan_run("train", str(cfg), cluster="derecho")
     with pytest.raises(ServiceError) as e:
         await svc.start_run(plan.plan_id)
     assert e.value.code == "plan_expired"
     svc.planner.ttl_s = 600
-    plan = await svc.plan_run("train", str(cfg))
-    cfg.write_text("trainer:\n  epochs: 3\n")
+    plan = await svc.plan_run("train", str(cfg), cluster="derecho")
+    hpc.write_config(cfg, epochs=3, num_epoch=None)
     with pytest.raises(ServiceError) as e:
         await svc.start_run(plan.plan_id)
     assert e.value.code == "conflict"
@@ -267,7 +264,7 @@ async def test_diagnose(svc, hpc):
 
 async def test_adopt(svc, hpc):
     sl = hpc.home / "old_run"
-    sl.mkdir()
+    hpc.write_config(sl / "config.yml")  # adopt needs the save_loc's config (model.yml or config.yml)
     snap = await svc.adopt_run(str(sl), name="old")
     assert snap.name == "old" and snap.state == "unknown"
 

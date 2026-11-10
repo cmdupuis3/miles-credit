@@ -38,9 +38,7 @@ async def test_list_and_get_run(svc, hpc) -> None:
 
 
 async def test_plan_then_start(svc, hpc) -> None:
-    cfg = hpc.home / "exp" / "config.yml"
-    cfg.parent.mkdir(parents=True)
-    cfg.write_text(f"save_loc: {hpc.home / 'exp'}\ntrainer:\n  epochs: 4\n  num_epoch: 2\n")
+    cfg = hpc.write_config(hpc.home / "exp" / "config.yml", epochs=4, num_epoch=2)
     async with Client(build_server(svc), elicitation_callback=say_yes) as c:
         r = await c.call_tool("plan_run", {"kind": "train", "config": str(cfg), "cluster": "derecho",
                                            "options": {"chain": 2}})
