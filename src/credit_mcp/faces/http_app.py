@@ -938,6 +938,7 @@ def create_app(
 
 
 SHUTDOWN_GRACE_S = 3.0
+KEEP_ALIVE_S = 3600  # loopback-only, a handful of clients: idle connections cost nothing
 
 
 def studio_server(app: Starlette, host: str = "127.0.0.1", port: int = 8765) -> Any:
@@ -949,7 +950,10 @@ def studio_server(app: Starlette, host: str = "127.0.0.1", port: int = 8765) -> 
 
     It also resets the connections still open when shutdown starts instead of closing them first: a server-side
     close leaves the port in TIME_WAIT for ~30 s, and anything that checks the port with a plain bind (the desktop
-    app's preview does, then moves the studio to another port that credit-mcp can't reach) sees it as taken."""
+    app's preview does, then moves the studio to another port that credit-mcp can't reach) sees it as taken. For
+    the same reason idle keep-alive connections are left for the client to close (`KEEP_ALIVE_S`) rather than
+    closed by the studio after uvicorn's default 5 s: the desktop app never closes its end of those, which left the
+    port half-closed (FIN_WAIT_2) after the studio exited."""
     import socket
     import struct
 
@@ -966,7 +970,7 @@ def studio_server(app: Starlette, host: str = "127.0.0.1", port: int = 8765) -> 
 
     # access_log off: the /login URL carries a login code, which must never be logged.
     config = uvicorn.Config(app, host=host, port=port, log_level="warning", access_log=False,
-                            timeout_graceful_shutdown=SHUTDOWN_GRACE_S)  # fmt: skip
+                            timeout_keep_alive=KEEP_ALIVE_S, timeout_graceful_shutdown=SHUTDOWN_GRACE_S)  # fmt: skip
     return StudioServer(config)
 
 

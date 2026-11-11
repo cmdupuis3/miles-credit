@@ -411,6 +411,31 @@ async def test_studio_stops_with_an_open_event_stream(tmp_path, hpc) -> None:
 
 
 @pytest.mark.anyio
+async def test_an_idle_keep_alive_connection_does_not_hold_the_port(tmp_path, hpc) -> None:
+    """A client that keeps an idle connection and never closes it (the desktop app's preview does) must not leave
+    the port half-closed after the studio exits: the studio leaves idle connections open, and resets them at exit."""
+    from credit_mcp.faces.http_app import studio_server
+
+    port = _free_port()
+    server = studio_server(create_app(make_service(tmp_path, hpc), TOKEN, port=port, home=tmp_path / "h"), port=port)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    for _ in range(100):
+        if server.started:
+            break
+        time.sleep(0.05)
+    with socket.create_connection(("127.0.0.1", port)) as client:  # one request, then idle; never closed by us
+        client.sendall(f"GET /healthz HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n".encode())
+        assert client.recv(4096).startswith(b"HTTP/1.1 200")
+        await anyio.sleep(6)  # past uvicorn's default 5 s keep-alive, which would have closed it from our side
+        server.should_exit = True
+        await anyio.to_thread.run_sync(thread.join, 15)
+        assert not thread.is_alive()
+        with socket.socket() as s:  # a plain bind, as the desktop app's launcher checks the port
+            s.bind(("127.0.0.1", port))
+
+
+@pytest.mark.anyio
 async def test_a_second_studio_leaves_the_running_ones_file_alone(tmp_path, hpc) -> None:
     """A second credit-studio (say, from a terminal while the first runs elsewhere) used to overwrite studio.json,
     fail to bind the port, and remove the file on its way out: Claude's credit-mcp then lost the running studio."""
