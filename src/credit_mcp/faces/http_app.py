@@ -51,7 +51,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from credit_mcp.core.delegate import remove_studio_info, write_studio_info
+from credit_mcp.core.delegate import other_studio, remove_studio_info, write_studio_info
 from credit_mcp.models import GUIDE_MAX_STEPS, EditOp, GuideStepIn, RunKind
 from credit_mcp.service_api import ServiceError
 
@@ -907,6 +907,11 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncIterator[None]:
+        # uvicorn runs this before it binds the port: a second studio must not take over (or, failing to bind,
+        # delete) the running one's studio.json, which is how Claude's credit-mcp finds it.
+        running = other_studio(studio_home) if studio_home is not None else None
+        if running is not None:
+            raise RuntimeError(f"CREDIT Studio is already running (pid {running['pid']}, {running['url']})")
         mark = getattr(service, "set_studio", None)
         if callable(mark):
             mark(url)  # before start(): the studio takes ownership from an earlier stdio credit-mcp

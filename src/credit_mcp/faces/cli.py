@@ -254,9 +254,15 @@ def main_studio(argv: list[str] | None = None) -> None:
         print(f"warning: credit-mcp serve looks for the studio on port(s) "
               f"{', '.join(map(str, sorted(studio_ports(settings))))}. Add `studio_port: {args.port}` under "
               "`options:` in config.yaml so it can reach this one.", file=sys.stderr)  # fmt: skip
+    from credit_mcp.core.delegate import other_studio
     from credit_mcp.core.settings import ensure_token
 
     from .http_app import create_app, studio_server
+
+    running = other_studio(_home(args.home) if args.home else None)
+    if running is not None:
+        _fail(f"CREDIT Studio is already running (pid {running['pid']}): open {running['url']}, or stop it first.",
+              code=3)  # fmt: skip
 
     if args.ssh_debug:
         import asyncssh

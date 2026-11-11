@@ -406,6 +406,24 @@ async def test_studio_stops_with_an_open_event_stream(tmp_path, hpc) -> None:
     assert not (home / "studio.json").exists()
 
 
+@pytest.mark.anyio
+async def test_a_second_studio_leaves_the_running_ones_file_alone(tmp_path, hpc) -> None:
+    """A second credit-studio (say, from a terminal while the first runs elsewhere) used to overwrite studio.json,
+    fail to bind the port, and remove the file on its way out: Claude's credit-mcp then lost the running studio."""
+    import os
+
+    from credit_mcp.core.delegate import read_studio_info, write_studio_info
+
+    home = tmp_path / "studio-home"
+    write_studio_info(home, "http://127.0.0.1:8765", pid=os.getppid())  # a live process that isn't this one
+    before = (home / "studio.json").read_text()
+    app = create_app(make_service(tmp_path, hpc), TOKEN, port=8765, home=home)
+    with pytest.raises(RuntimeError, match="already running"):
+        async with app.router.lifespan_context(app):
+            pass
+    assert (home / "studio.json").read_text() == before and read_studio_info(home)["pid"] == os.getppid()
+
+
 # ---- fix round 1 ------------------------------------------------------------------
 
 

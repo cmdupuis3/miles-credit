@@ -268,10 +268,10 @@ async def test_no_session_is_needs_login(tmp_path, rhome, server):
     t = transport(tmp_path, rhome, server)
     with pytest.raises(TransportError) as e:
         await t.call("hello", {})
-    assert e.value.kind == "needs_login" and "credit-studio" in e.value.message
+    assert e.value.kind == "needs_login" and "in CREDIT Studio" in e.value.message
     st = await t.status()
     assert st.state == "needs_login" and st.login_command is None
-    assert st.login_hint == "Open CREDIT Studio (run: credit-studio) and connect to casper"
+    assert st.login_hint == "Connect to casper in CREDIT Studio (Connect, in its top bar)"
 
 
 async def test_remote_command_matches_ssh_transport(tmp_path, rhome, server):
@@ -407,7 +407,7 @@ async def test_service_remote_call_rules(tmp_path, rhome, server):
         with pytest.raises(ServiceError) as e:
             await owner.remote_call(HOST, "hello", {})
         assert e.value.code == "needs_login" and e.value.data["login_command"] is None
-        assert e.value.data["login_hint"].startswith("Open CREDIT Studio")
+        assert e.value.data["login_hint"].startswith("Connect to casper in CREDIT Studio")  # the studio's side
         for bad in ("../x", "hello; rm -rf ~", "", "Hello"):
             with pytest.raises(ServiceError) as e:
                 await owner.remote_call(HOST, bad, {})

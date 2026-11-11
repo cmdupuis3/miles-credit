@@ -73,6 +73,12 @@ def read_studio_info(home: str | os.PathLike | None = None) -> dict[str, Any] | 
     return info if _pid_alive(pid) else None
 
 
+def other_studio(home: str | os.PathLike | None = None) -> dict[str, Any] | None:
+    """The live studio's ``studio.json`` when it belongs to another process, else None."""
+    info = read_studio_info(home)
+    return info if info is not None and int(info["pid"]) != os.getpid() else None
+
+
 def remove_studio_info(home: str | os.PathLike | None = None, pid: int | None = None) -> None:
     """Remove ``studio.json`` if it is ours (another studio may have replaced it)."""
     path = studio_path(home)
@@ -140,7 +146,7 @@ class StudioDelegateTransport(Transport):
     def login_hint(self) -> str:
         from .inproc import login_hint
 
-        return login_hint(self.host)
+        return login_hint(self.host, studio_running=False)
 
     def _no_studio(self, why: str = "CREDIT Studio is not running") -> TransportError:
         return TransportError("needs_login", f"{why}. {self.login_hint()}.")
@@ -190,14 +196,14 @@ class StudioDelegateTransport(Transport):
             resp = await self.endpoint.request("GET", "/api/connection", params={"host": self.host}, timeout_s=15.0)
             rows = resp.json() if resp.status_code == 200 else None
         except StudioNotRunning:
-            return needs_login_status(self.host)
+            return needs_login_status(self.host, studio_running=False)
         except Exception:
             rows = None
         if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
-            return needs_login_status(self.host, "CREDIT Studio did not answer")
+            return needs_login_status(self.host, "CREDIT Studio did not answer", studio_running=False)
         try:
             st = ConnectionStatus.model_validate(rows[0])
         except ValueError:
-            return needs_login_status(self.host, "CREDIT Studio did not answer")
+            return needs_login_status(self.host, "CREDIT Studio did not answer", studio_running=False)
         st.detail = f"{st.detail} (through CREDIT Studio)" if st.detail else "through CREDIT Studio"
         return st

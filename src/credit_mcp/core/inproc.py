@@ -47,7 +47,11 @@ Connector = Callable[[str, int, float], Awaitable[socket.socket]]
 Resolver = Callable[[str, int], Awaitable[list[str]]]
 
 
-def login_hint(host: str) -> str:
+def login_hint(host: str, studio_running: bool = True) -> str:
+    """What the user does to log in: connect in the studio, or start one first when none is running. Telling a
+    user with a running studio to run credit-studio starts a second one, which can only fail."""
+    if studio_running:
+        return f"Connect to {host} in CREDIT Studio (Connect, in its top bar)"
     return f"Open CREDIT Studio (run: credit-studio) and connect to {host}"
 
 
@@ -667,8 +671,8 @@ class InprocSSHTransport(Transport):
         return needs_login_status(self.host, self._lost_note)
 
 
-def needs_login_status(host: str, note: str | None = None) -> ConnectionStatus:
-    hint = login_hint(host)
+def needs_login_status(host: str, note: str | None = None, studio_running: bool = True) -> ConnectionStatus:
+    hint = login_hint(host, studio_running)
     detail = f"{hint} ({note})" if note else hint
     return ConnectionStatus(host=host, state="needs_login", detail=detail, login_command=None, login_hint=hint,
                             transport="inproc")  # type: ignore[call-arg]  # fmt: skip
@@ -696,7 +700,7 @@ class InprocTransport(Transport):
         return self.delegate
 
     def login_hint(self) -> str:
-        return login_hint(self.host)
+        return self.route().login_hint()
 
     async def call(self, verb: str, request: dict[str, Any] | None, timeout_s: float = 60) -> dict[str, Any]:
         return await self.route().call(verb, request, timeout_s=timeout_s)
