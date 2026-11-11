@@ -254,11 +254,9 @@ def main_studio(argv: list[str] | None = None) -> None:
         print(f"warning: credit-mcp serve looks for the studio on port(s) "
               f"{', '.join(map(str, sorted(studio_ports(settings))))}. Add `studio_port: {args.port}` under "
               "`options:` in config.yaml so it can reach this one.", file=sys.stderr)  # fmt: skip
-    import uvicorn
-
     from credit_mcp.core.settings import ensure_token
 
-    from .http_app import create_app
+    from .http_app import create_app, studio_server
 
     if args.ssh_debug:
         import asyncssh
@@ -284,8 +282,10 @@ def main_studio(argv: list[str] | None = None) -> None:
     _offer_links(app, shown, args.port)
     print(f"MCP over HTTP: http://{shown}:{args.port}/mcp  (Authorization: Bearer <contents of "
           f"{_home(args.home) / 'token'}>)", flush=True)
-    # access_log off: the /login URL carries a login code, which must never be logged.
-    uvicorn.run(app, host=args.host, port=args.port, log_level="warning", access_log=False)
+    server = studio_server(app, host=args.host, port=args.port)
+    server.run()
+    if not server.started:  # e.g. the port is taken: uvicorn has logged why; exit like uvicorn.run does
+        sys.exit(3)
 
 
 if __name__ == "__main__":  # pragma: no cover

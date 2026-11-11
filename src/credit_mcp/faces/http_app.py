@@ -932,6 +932,23 @@ def create_app(
     return app
 
 
+SHUTDOWN_GRACE_S = 3.0
+
+
+def studio_server(app: Starlette, host: str = "127.0.0.1", port: int = 8765) -> Any:
+    """The uvicorn server `credit-studio` runs `app` with.
+
+    On Ctrl-C uvicorn waits for open responses before it runs the app's shutdown (which removes studio.json and
+    ends the SSH session). `/events`, MCP's streams and the studio's own follow streams never end by themselves, so
+    without a limit it would wait forever; after `SHUTDOWN_GRACE_S` it cancels them."""
+    import uvicorn
+
+    # access_log off: the /login URL carries a login code, which must never be logged.
+    config = uvicorn.Config(app, host=host, port=port, log_level="warning", access_log=False,
+                            timeout_graceful_shutdown=SHUTDOWN_GRACE_S)  # fmt: skip
+    return uvicorn.Server(config)
+
+
 INDEX_HTML = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark"><title>CREDIT Studio</title></head>

@@ -378,6 +378,34 @@ async def test_mcp_over_http(service, world) -> None:
         thread.join(timeout=5)
 
 
+@pytest.mark.anyio
+async def test_studio_stops_with_an_open_event_stream(tmp_path, hpc) -> None:
+    """Ctrl-C must stop the studio even while a browser tab holds `/events` open (an SSE response never ends by
+    itself): uvicorn would otherwise wait for it forever, and never run the lifespan that removes studio.json."""
+    from credit_mcp.faces.http_app import studio_server
+
+    port = _free_port()
+    home = tmp_path / "studio-home"
+    app = create_app(make_service(tmp_path, hpc), TOKEN, port=port, home=home)
+    server = studio_server(app, port=port)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    for _ in range(100):
+        if server.started:
+            break
+        time.sleep(0.05)
+    assert (home / "studio.json").exists()
+    async with httpx2.AsyncClient(headers=AUTH, timeout=None) as http:
+        async with http.stream("GET", f"http://127.0.0.1:{port}/events") as resp:
+            assert resp.status_code == 200
+            server.should_exit = True  # what Ctrl-C does
+            stopped_at = time.monotonic()
+            await anyio.to_thread.run_sync(thread.join, 15)
+    assert not thread.is_alive(), "the studio is still waiting for the event stream to close"
+    assert time.monotonic() - stopped_at < 10
+    assert not (home / "studio.json").exists()
+
+
 # ---- fix round 1 ------------------------------------------------------------------
 
 
