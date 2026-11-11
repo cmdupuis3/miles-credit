@@ -945,13 +945,29 @@ def studio_server(app: Starlette, host: str = "127.0.0.1", port: int = 8765) -> 
 
     On Ctrl-C uvicorn waits for open responses before it runs the app's shutdown (which removes studio.json and
     ends the SSH session). `/events`, MCP's streams and the studio's own follow streams never end by themselves, so
-    without a limit it would wait forever; after `SHUTDOWN_GRACE_S` it cancels them."""
+    without a limit it would wait forever; after `SHUTDOWN_GRACE_S` it cancels them.
+
+    It also resets the connections still open when shutdown starts instead of closing them first: a server-side
+    close leaves the port in TIME_WAIT for ~30 s, and anything that checks the port with a plain bind (the desktop
+    app's preview does, then moves the studio to another port that credit-mcp can't reach) sees it as taken."""
+    import socket
+    import struct
+
     import uvicorn
+
+    class StudioServer(uvicorn.Server):
+        async def shutdown(self, sockets: Any = None) -> None:
+            for conn in list(self.server_state.connections):
+                sock = getattr(conn, "transport", None) and conn.transport.get_extra_info("socket")
+                if sock is not None:
+                    with contextlib.suppress(OSError):  # linger 0: close() sends RST, so no TIME_WAIT
+                        sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            await super().shutdown(sockets)
 
     # access_log off: the /login URL carries a login code, which must never be logged.
     config = uvicorn.Config(app, host=host, port=port, log_level="warning", access_log=False,
                             timeout_graceful_shutdown=SHUTDOWN_GRACE_S)  # fmt: skip
-    return uvicorn.Server(config)
+    return StudioServer(config)
 
 
 INDEX_HTML = """<!doctype html>

@@ -404,6 +404,10 @@ async def test_studio_stops_with_an_open_event_stream(tmp_path, hpc) -> None:
     assert not thread.is_alive(), "the studio is still waiting for the event stream to close"
     assert time.monotonic() - stopped_at < 10
     assert not (home / "studio.json").exists()
+    # The port is free at once, even to a plain bind (no SO_REUSEADDR): no TIME_WAIT is left on it, so a launcher
+    # that checks the port this way starts the next studio there instead of moving it.
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", port))
 
 
 @pytest.mark.anyio
