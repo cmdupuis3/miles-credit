@@ -51,7 +51,7 @@ class _Server(asyncssh.SSHServer):
 
     def begin_auth(self, username: str) -> bool:
         self.owner.usernames.append(username)
-        return True
+        return not self.owner.no_auth
 
     def password_auth_supported(self) -> bool:
         return self.owner.password_only
@@ -83,6 +83,7 @@ class _Server(asyncssh.SSHServer):
 
 class SSHTestServer:
     def __init__(self, password: str = PASSWORD, duo: str = DUO, password_only: bool = False):
+        self.no_auth = False  # let anyone in without asking (begin_auth False)
         self.locked_out = False
         self.locked_connects = 0  # the first N connections land on a locked node
         self.password = password

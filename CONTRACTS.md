@@ -281,11 +281,17 @@ same-site.
 
 **Login codes come only from the studio's terminal or an existing session**: the start-up line on stdout, pressing
 Enter in that terminal, or `POST /api/login-link` from a session. A code makes a session, and a session can approve,
-so the token can't get one. `credit-mcp studio-link` only explains this.
+so the token can't get one. `credit-mcp studio-link` only explains this. The other way to a session is an HPC login
+(see "Logging in to CREDIT Studio").
+
+Links people open use `localhost` (the start-up line, `/api/login-link`, `approve_url`, `show_in_studio`), so the
+cookie is always set for, and sent to, the same name; the desktop app's Browser pane opens only localhost URLs.
+`studio.json` keeps `127.0.0.1`: other processes connect by address.
 
 **Requests rejected:** any request whose `Host` is not `127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>`,
-and non-GET requests with an `Origin` other than that host. Everything except `/healthz` and `/login` needs one of
-the two kinds.
+and any request with an `Origin` other than that host. Everything needs one of the two kinds except `/healthz`,
+`/login`, `/api/session*` and the GUI's static files (`/`, `/favicon.svg`, `/assets/*`), which hold no data: the GUI
+shows its login page when `/api` answers 401. Without a built GUI, `/` answers 401 with how to log in.
 
 **Session only** (403 `approval_required` otherwise):
 
@@ -321,6 +327,28 @@ Connect dialog.
 - **Credentials are never logged, stored, echoed, or put in an exception message.**
 - **A login id expires** after 5 minutes, or after one failure.
 - Login is allowed in the owner or the studio. Anywhere else it raises `unsupported` ("log in from CREDIT Studio").
+
+### Logging in to CREDIT Studio
+
+A browser without a session can get one by logging in to an `inproc` host from the studio's login page: the same
+prompts as Connect, with no link and no terminal. No auth is needed for these:
+
+- `GET /api/session` → `{"logged_in": bool, "hosts": [inproc host names]}`.
+- `POST /api/session/{host}/login`, then `POST /api/session/{host}/login/{login_id}` with `{"responses": [str]}` →
+  the same steps as "Logging in to an inproc host". The step that ends `connected` sets the session cookie.
+
+What makes this safe without a session:
+
+- **It always asks.** A fresh login runs a new SSH authentication even when the host is already connected; that
+  open session is no shortcut. A session is set only when the host asked for credentials in this login and accepted
+  them; a server that lets the login in without asking logs no browser in (`failed`). So the token on disk, or
+  anything else on this machine, can't make a session without the person's password and Duo.
+- **It never trusts a new host key.** A first-seen key fails the login before any credential is sent; the first
+  connection to a host goes through the one-time link and Connect, where the person checks the fingerprint.
+- **It can't touch the studio's own Connect.** Its continue endpoint answers only fresh logins (404 otherwise), and a
+  fresh login supersedes only other fresh ones.
+- When it succeeds and the host had no session, the new SSH connection becomes the host's session (one step logs in
+  to both); otherwise the existing session stays and the new connection is closed.
 
 ### Delegation to the studio
 
@@ -386,7 +414,7 @@ CREDIT Studio and the agents learn about each other through the studio.
   - **`actor`** is `user` for the browser session and `agent` for the token. The studio sets it from the
     authentication; the body can't choose.
   - **The studio logs a session's successful actions itself:** `approval.decided`, `run.started`, `run.cancelled`,
-    `run.adopted`, `config.saved`, `config.created`, `template.copied`, `config.converted`, `host.connected`,
+    `run.adopted`, `config.saved`, `config.created`, `template.copied`, `config.converted`, `studio.login`, `host.connected`,
     `host.disconnected`, `sync`.
   - **`POST /api/activity`** adds an entry `{kind, text, key?, run_id?, save_loc?, path?, host?, data?}`. A session
     may send `view`, `draft`, `draft.discarded`, `log.search`, `cli.copied` and `prompt.copied`; the token only
@@ -523,3 +551,6 @@ Claude can set a stack of GUI elements for the user to click.
   profiles and the cache. Self-sandboxing keeps credit-mcp's own processes from doing so; the host's shell is the
   user's to confine (DESIGN §10.8).
 - **The `local` scheduler** has no budget (it spends no allocation).
+- **Whoever drives the browser** that holds a session can do what the session can, approvals included. The login
+  keeps the token and the pane's driver from *making* a session; once the person has logged in, a page they let
+  someone else drive (an agent's browser pane, say) is theirs to watch.

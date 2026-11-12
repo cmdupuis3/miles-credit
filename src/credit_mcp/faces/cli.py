@@ -214,7 +214,7 @@ def main_mcp(argv: list[str] | None = None) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _offer_links(app: Any, shown: str, port: int) -> None:
+def _offer_links(app: Any, link: str) -> None:
     """Enter in the studio's own terminal prints a new one-time login link. The terminal is the person's; no API
     hands out links to the token."""
     if not sys.stdin.isatty():
@@ -223,7 +223,7 @@ def _offer_links(app: Any, shown: str, port: int) -> None:
 
     def loop() -> None:
         for _ in sys.stdin:
-            print(f"CREDIT Studio: http://{shown}:{port}/login?t={app.state.login_codes.issue()}", flush=True)
+            print(f"CREDIT Studio: {link}/login?t={app.state.login_codes.issue()}", flush=True)
 
     threading.Thread(target=loop, name="login-links", daemon=True).start()
 
@@ -257,7 +257,7 @@ def main_studio(argv: list[str] | None = None) -> None:
     from credit_mcp.core.delegate import other_studio
     from credit_mcp.core.settings import ensure_token
 
-    from .http_app import create_app, studio_server
+    from .http_app import create_app, link_url, studio_server
 
     running = other_studio(_home(args.home) if args.home else None)
     if running is not None:
@@ -281,12 +281,12 @@ def main_studio(argv: list[str] | None = None) -> None:
     if args.host not in LOOPBACK:
         print(f"warning: binding {args.host} (--allow-remote); anyone who can reach it and has the token can "
               "drive your HPC runs.", file=sys.stderr)
-    shown = "127.0.0.1" if args.host in ("127.0.0.1", "0.0.0.0", "::") else args.host
-    code = app.state.login_codes.issue()
-    print(f"CREDIT Studio: http://{shown}:{args.port}/login?t={code}", flush=True)
-    print("  (one-time link, valid 10 minutes; press Enter here for another)", flush=True)
-    _offer_links(app, shown, args.port)
-    print(f"MCP over HTTP: http://{shown}:{args.port}/mcp  (Authorization: Bearer <contents of "
+    link = link_url(args.port, args.host)
+    print(f"CREDIT Studio: {link}/  (log in there with an HPC host's password + Duo)", flush=True)
+    print(f"  or with this one-time link: {link}/login?t={app.state.login_codes.issue()}", flush=True)
+    print("  (valid 10 minutes; press Enter here for another)", flush=True)
+    _offer_links(app, link)
+    print(f"MCP over HTTP: {link}/mcp  (Authorization: Bearer <contents of "
           f"{_home(args.home) / 'token'}>)", flush=True)
     server = studio_server(app, host=args.host, port=args.port)
     server.run()

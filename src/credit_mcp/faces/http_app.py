@@ -8,9 +8,12 @@ Routes:
 - `/login?t=`   redeems a one-time login code (never the token), sets the `credit_studio` cookie, and moves on to
                 `/` from a page of its own (a same-site navigation, so the SameSite=Strict cookie is sent)
 - `/api/login-link`: POST, session only: a one-time login URL for another browser
-- `/`           the CREDIT Studio GUI (`static/gui/`, built from cmd/credit-gui) with a strict CSP; without a build,
-                a placeholder page that says how to build it
-- `/assets/*`   the GUI's scripts, styles and fonts (same auth as everything else)
+- `/api/session`, `/api/session/{host}/login[/{login_id}]`: no auth. Whether this browser is logged in, and logging
+                it in with an HPC login (password + Duo) instead of a link (CONTRACTS "Logging in to CREDIT Studio")
+- `/`           the CREDIT Studio GUI (`static/gui/`, built from cmd/credit-gui) with a strict CSP, served without auth
+                (it holds no data; it shows the login form when /api says 401); without a build, a placeholder page
+                that says how to build it, for a session only
+- `/assets/*`   the GUI's scripts, styles and fonts (static, no auth)
 - `/api/hosts/{host}/login[/{login_id}]`, `/api/hosts/{host}/logout`: the in-process SSH login
   (CONTRACTS "Logging in to an inproc host")
 - `/api/remote/{host}`: one credit.remote verb over the studio's session, for other credit-mcp
@@ -20,8 +23,8 @@ While serving, the app lifespan writes `$CREDIT_MCP_HOME/studio.json` (0600) so 
 find the studio, and removes it on shutdown.
 
 Security (CONTRACTS "Authentication"): binds 127.0.0.1 by default; every request must carry a loopback `Host` with the
-served port; non-GET requests with a foreign `Origin` are refused; everything except `/healthz` and `/login`
-needs `Authorization: Bearer <token>` or the `credit_studio` cookie. The token is compared with
+served port; requests with a foreign `Origin` are refused; everything except `/healthz`, `/login`, `/api/session*` and
+the GUI's static files needs `Authorization: Bearer <token>` or the `credit_studio` cookie. The token is compared with
 `hmac.compare_digest` and never logged or echoed.
 """
 
@@ -93,6 +96,8 @@ LOGGED_IN_HEADERS = {"Content-Security-Policy": "default-src 'none'; base-uri 'n
                      "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff"}
 NOT_LOGGED_IN = ("Not logged in to CREDIT Studio. Open the one-time link credit-studio printed in its terminal, or "
                  "press Enter there for a new one.")
+OPEN_PATHS = ("/healthz", "/login", "/", "/favicon.svg", "/api/session")
+OPEN_PREFIXES = ("/assets/", "/api/session/")
 
 
 # ---------------------------------------------------------------------------
@@ -304,7 +309,21 @@ async def _login_body(request: Request) -> tuple[list[str] | None, bool]:
     return responses, trust
 
 
+def shown_host(bind_host: str) -> str:
+    """The name in links people open. `localhost` for a loopback bind: the desktop app's Browser pane opens only
+    localhost URLs, and a cookie set for one name isn't sent to another, so every link uses the same one."""
+    return "localhost" if bind_host in ("127.0.0.1", "0.0.0.0", "::", "::1", "localhost") else bind_host
+
+
+def link_url(port: int, bind_host: str) -> str:
+    """The studio's URL for people (and the links Claude opens)."""
+    host = shown_host(bind_host)
+    return f"http://[{host}]:{port}" if ":" in host and not host.startswith("[") else f"http://{host}:{port}"
+
+
 def studio_url(port: int, bind_host: str) -> str:
+    """The URL other processes use (`studio.json`): an address, so no name lookup, and inside the sandbox's
+    loopback rule."""
     host = "127.0.0.1" if bind_host in ("127.0.0.1", "0.0.0.0", "::", "localhost") else bind_host
     if ":" in host and not host.startswith("["):
         host = f"[{host}]"
@@ -360,16 +379,18 @@ def allowed_hosts(port: int, bind_host: str = "127.0.0.1") -> list[str]:
 class SecurityMiddleware:
     """Host and Origin checks, then auth. Two kinds (S4): ``bearer`` (the token on disk: other credit-mcp processes,
     MCP over HTTP) and ``session`` (the browser, after a one-time /login; the session id lives only in this process
-    and the cookie). Only a session may approve, log in, or change things; the kind is in ``request.state.auth``."""
+    and the cookie). Only a session may approve, log in, or change things; the kind is in ``request.state.auth``.
+    ``open_paths`` / ``open_prefixes`` pass without either (with ``auth`` None)."""
 
     def __init__(self, app: ASGIApp, token: str, hosts: list[str], sessions: dict[str, float] | None = None,
-                 open_paths: tuple[str, ...] = ("/healthz", "/login")):  # fmt: skip
+                 open_paths: tuple[str, ...] = OPEN_PATHS, open_prefixes: tuple[str, ...] = OPEN_PREFIXES):  # fmt: skip
         self.app = app
         self.token = token.encode()
         self.hosts = set(hosts)
         self.origins = {f"http://{h}" for h in hosts}
         self.sessions = sessions if sessions is not None else {}  # session id -> expiry (time.time())
         self.open_paths = open_paths
+        self.open_prefixes = open_prefixes
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in ("http", "websocket"):
@@ -384,12 +405,10 @@ class SecurityMiddleware:
             await PlainTextResponse("Cross-origin request refused", status_code=403)(scope, receive, send)
             return
         kind = self._auth_kind(headers)
-        if scope["path"] in self.open_paths or kind:
+        path = scope["path"]
+        if kind or path in self.open_paths or path.startswith(self.open_prefixes):
             scope.setdefault("state", {})["auth"] = kind
             await self.app(scope, receive, send)
-            return
-        if scope["path"] == "/":  # a person opening the page: say what to do, in words (credit-gui DESIGN §5.13)
-            await PlainTextResponse(NOT_LOGGED_IN, status_code=401)(scope, receive, send)
             return
         await JSONResponse({"error": {"code": "unauthorized", "message": "Missing or invalid token.",
                                       "fix": "Open the /login link credit-studio printed, or send "
@@ -539,6 +558,7 @@ def create_app(
     gui_index = gui / "index.html"
     hosts = allowed_hosts(port, bind_host)
     url = studio_url(port, bind_host)
+    link = link_url(port, bind_host)
     studio_home = home if home is not None else getattr(service, "home", None)
     mcp = build_server(service)
     mcp_app = mcp.streamable_http_app(
@@ -565,12 +585,16 @@ def create_app(
         with contextlib.suppress(Exception):
             await s.record_activity("user", kind, text, data=data, **refs)
 
-    shown = "127.0.0.1" if bind_host in ("127.0.0.1", "0.0.0.0", "::") else bind_host
+    def new_session(resp: Response) -> Response:
+        sid = secrets.token_urlsafe(32)  # not the token: a session can approve, the token on disk can't (S4)
+        sessions[sid] = time.time() + SESSION_TTL_S
+        resp.set_cookie(COOKIE, sid, httponly=True, samesite="strict", path="/")
+        return resp
 
     async def login_link(r: Request) -> Any:
         # A link makes a new browser session, which can approve: the token must never get one (S4 review 1.1).
         session_only(r, "A login link for another browser")
-        return {"url": f"http://{shown}:{port}/login?t={login_codes.issue()}", "expires_in_s": login_codes.ttl_s}
+        return {"url": f"{link}/login?t={login_codes.issue()}", "expires_in_s": login_codes.ttl_s}
 
     async def healthz(request: Request) -> Response:
         return JSONResponse({"ok": True})
@@ -579,15 +603,46 @@ def create_app(
         if not login_codes.redeem(request.query_params.get("t")):
             return PlainTextResponse("This login link is invalid, used or expired. Press Enter in the terminal "
                                      "where credit-studio runs for a new one.", status_code=401)
-        resp = HTMLResponse(LOGGED_IN_HTML, headers=LOGGED_IN_HEADERS)
-        sid = secrets.token_urlsafe(32)  # not the token: a session can approve, the token on disk can't (S4)
-        sessions[sid] = time.time() + SESSION_TTL_S
-        resp.set_cookie(COOKIE, sid, httponly=True, samesite="strict", path="/")
+        return new_session(HTMLResponse(LOGGED_IN_HTML, headers=LOGGED_IN_HEADERS))
+
+    # ---- logging in with an HPC login (CONTRACTS "Logging in to CREDIT Studio") ----------------------------
+    # No auth: this is how a browser without a session gets one. Only a person can finish it: the host must ask for
+    # and accept their credentials (password + Duo) in this very login (`verified`), so neither the token on disk nor
+    # a host session that is already up is enough. A first-seen host key is refused (trusting one needs a session).
+    async def session_info(r: Request) -> Any:
+        return {"logged_in": getattr(r.state, "auth", None) == "session",
+                "hosts": [h.name for h in s.hosts() if h.transport == "inproc"]}
+
+    async def session_login_begin(r: Request) -> Any:
+        return await session_step(r.path_params["host"], await s.begin_login(r.path_params["host"], fresh=True))
+
+    async def session_login_continue(r: Request) -> Any:
+        responses, _ = await _login_body(r)
+        host = r.path_params["host"]
+        try:
+            res = await s.continue_login(host, r.path_params["login_id"], responses=responses, fresh=True)
+        finally:
+            responses = None
+        return await session_step(host, res)
+
+    async def session_step(host: str, res: dict[str, Any]) -> Any:
+        """Any step may be the last (a server that asks nothing connects at once): only a verified one logs in."""
+        if res.get("state") != "connected":
+            return _session_step(res)
+        if not res.get("verified"):
+            return _session_step({**res, "state": "failed",
+                                  "error": f"{host} let us in without asking for a password, so this can't log you "
+                                           "in to CREDIT Studio. Use the one-time link credit-studio printed."})
+        resp = new_session(_ok(_session_step(res)))
+        with contextlib.suppress(Exception):
+            await s.record_activity("user", "studio.login", f"Logged in to CREDIT Studio with {host}", host=host)
         return resp
 
     async def index(request: Request) -> Response:
         if gui_index.is_file():
             return FileResponse(gui_index, media_type="text/html; charset=utf-8", headers=GUI_HEADERS)
+        if getattr(request.state, "auth", None) is None:  # say what to do, in words (credit-gui DESIGN §5.13)
+            return PlainTextResponse(NOT_LOGGED_IN, status_code=401)
         return HTMLResponse(INDEX_HTML)
 
     async def favicon(request: Request) -> Response:
@@ -889,6 +944,9 @@ def create_app(
         Route("/api/hosts/{host}/logout", E(logout), methods=["POST"]),
         Route("/api/remote/{host}", E(remote), methods=["POST"]),
         Route("/api/login-link", E(login_link), methods=["POST"]),
+        Route("/api/session", E(session_info)),
+        Route("/api/session/{host}/login", E(session_login_begin), methods=["POST"]),
+        Route("/api/session/{host}/login/{login_id}", E(session_login_continue), methods=["POST"]),
         Route("/api/approvals", E(approvals)),
         Route("/api/approvals", E(approval_request), methods=["POST"]),
         Route("/api/approvals/{approval_id}", E(approval)),
@@ -914,7 +972,7 @@ def create_app(
             raise RuntimeError(f"CREDIT Studio is already running (pid {running['pid']}, {running['url']})")
         mark = getattr(service, "set_studio", None)
         if callable(mark):
-            mark(url)  # before start(): the studio takes ownership from an earlier stdio credit-mcp
+            mark(link)  # before start(): the studio takes ownership from an earlier stdio credit-mcp
         if manage_service:
             await service.start()
         wrote = False
@@ -939,6 +997,12 @@ def create_app(
 
 SHUTDOWN_GRACE_S = 3.0
 KEEP_ALIVE_S = 3600  # loopback-only, a handful of clients: idle connections cost nothing
+
+
+def _session_step(res: dict[str, Any]) -> dict[str, Any]:
+    """A fresh login's step for a caller that may have no session: no `verified` (the cookie says it), and never a
+    host key to confirm (fresh logins refuse new keys before showing one)."""
+    return {k: v for k, v in res.items() if k != "verified"}
 
 
 def studio_server(app: Starlette, host: str = "127.0.0.1", port: int = 8765) -> Any:

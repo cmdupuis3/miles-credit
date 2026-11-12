@@ -13,7 +13,7 @@ import pytest
 import httpx2
 from starlette.testclient import TestClient
 
-from credit_mcp.faces.http_app import COOKIE, EventStream, create_app
+from credit_mcp.faces.http_app import COOKIE, GUI_CSP, EventStream, create_app
 
 from ..conftest import make_service
 
@@ -51,7 +51,7 @@ def test_healthz_is_open(client: TestClient) -> None:
     assert client.get("/healthz").json() == {"ok": True}
 
 
-@pytest.mark.parametrize("path", ["/", "/api/runs", "/api/experiments", "/events", "/mcp", "/api/runs/train-20261030T120000-a1b2"])
+@pytest.mark.parametrize("path", ["/api/runs", "/api/experiments", "/events", "/mcp", "/api/runs/train-20261030T120000-a1b2"])
 def test_auth_required(client: TestClient, path: str) -> None:
     r = client.get(path)
     assert r.status_code == 401
@@ -100,7 +100,8 @@ def test_login_link_needs_auth_and_mints_one_time_codes(app, client: TestClient)
     assert r.status_code == 403 and r.json()["error"]["code"] == "approval_required"
     browser_session(client)
     url = client.post("/api/login-link").json()["url"]
-    assert url.startswith(f"{BASE}/login?t=") and TOKEN not in url
+    # localhost, not 127.0.0.1: the pane opens only localhost URLs, and the cookie belongs to one name
+    assert url.startswith(f"http://localhost:{PORT}/login?t=") and TOKEN not in url
     code = url.split("t=", 1)[1]
     assert client.get(f"/login?t={code}").status_code == 200
 
@@ -574,12 +575,22 @@ def test_gui_served_with_csp(service, gui) -> None:
         assert c.get("/assets/../index.html", headers=AUTH).status_code in (400, 404)
 
 
-def test_gui_needs_auth_and_says_how_to_log_in(service, gui) -> None:
+def test_gui_is_open_but_its_data_needs_auth(service, gui) -> None:
+    # The page and its assets hold no data: they load without a session and show the login form when /api says 401.
     with TestClient(create_app(service, TOKEN, port=PORT, gui_dir=gui), base_url=BASE) as c:
         page = c.get("/")
-        assert page.status_code == 401 and "credit-studio printed" in page.text and "/assets/" not in page.text
-        assert c.get("/assets/index-abc.js").status_code == 401
+        assert page.status_code == 200 and "/assets/" in page.text
+        assert page.headers["content-security-policy"] == GUI_CSP
+        assert c.get("/assets/index-abc.js").status_code == 200
         assert c.get("/api/runs").json()["error"]["code"] == "unauthorized"  # the API still answers in JSON
+        assert c.get("/events").status_code == 401
+        assert c.get("/api/session").json() == {"logged_in": False, "hosts": []}  # no inproc host here
+
+
+def test_without_a_build_the_page_says_how_to_log_in(service, tmp_path) -> None:
+    with TestClient(create_app(service, TOKEN, port=PORT, gui_dir=tmp_path / "none"), base_url=BASE) as c:
+        page = c.get("/")
+        assert page.status_code == 401 and "credit-studio printed" in page.text and "/login-link" not in page.text
 
 
 def test_without_a_build_the_placeholder_is_served(service, tmp_path) -> None:

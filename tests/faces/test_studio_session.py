@@ -97,6 +97,7 @@ async def test_studio_json_lifecycle(env, server):
         assert owner.studio and owner.is_owner
         info = json.loads(path.read_text())
         assert info["url"] == BASE and info["pid"] == os.getpid() and info["started"]
+        assert owner.studio_url == f"http://localhost:{PORT}"  # links people open (approve_url) use localhost
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
         assert read_studio_info(env["home"]) == info
         assert env["token"] not in path.read_text()
@@ -201,6 +202,118 @@ async def test_http_login_with_real_session(env, server, caplog):
         res = await http_login(c, app, password="nope-WRONG-secret")
         assert res["state"] == "failed" and "nope-WRONG-secret" not in json.dumps(res)
     assert PASSWORD not in caplog.text and "nope-WRONG-secret" not in caplog.text
+
+
+# ---- logging in to the studio with an HPC login (CONTRACTS "Logging in to CREDIT Studio") ------------------------
+
+
+def trust_key(env, server) -> None:
+    """The host key as an earlier Connect (from a session) left it: a fresh login never trusts a new key."""
+    from credit_mcp.core.inproc import KnownHosts
+
+    KnownHosts(env["home"] / "known_hosts").add("casper.hpc.example", server.key)
+
+
+async def session_login(c: httpx2.AsyncClient, password: str = PASSWORD) -> tuple[dict, list[httpx2.Response]]:
+    """Log a browser in to the studio with the host's prompts, no link. Returns the last step and every response."""
+    r = await c.post(f"/api/session/{HOST}/login", headers={"Origin": BASE})
+    assert r.status_code == 200, r.text
+    rs, res = [r], r.json()
+    while res["state"] == "prompt":
+        body = {"responses": [password if not p["echo"] else DUO for p in res["prompts"]]}
+        r = await c.post(f"/api/session/{HOST}/login/{res['login_id']}", json=body, headers={"Origin": BASE})
+        assert r.status_code == 200, r.text
+        rs.append(r)
+        res = r.json()
+    return res, rs
+
+
+async def test_an_hpc_login_logs_the_browser_in(env, server, caplog):
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    trust_key(env, server)
+    owner = Service(settings=settings(env["home"], env["rhome"]), ssh_connector=server.connector, auto_sync=False)
+    app = create_app(owner, env["token"], port=PORT)
+    async with app.router.lifespan_context(app), asgi_client(app) as c:
+        assert (await c.get("/api/session")).json() == {"logged_in": False, "hosts": [HOST]}
+        assert (await c.get("/api/runs")).status_code == 401
+        res, rs = await session_login(c)
+        assert res["state"] == "connected" and "verified" not in res
+        assert [bool(r.cookies.get("credit_studio")) for r in rs] == [False] * (len(rs) - 1) + [True]
+        assert all(PASSWORD not in r.text for r in rs)
+        assert (await c.get("/api/session")).json() == {"logged_in": True, "hosts": [HOST]}
+        assert (await c.get("/api/runs")).status_code == 200  # the cookie is a full session
+        r = await c.get("/api/connection")
+        assert r.json()[0]["state"] == "connected"  # and the host is connected too: one step for both
+        acts = (await c.get("/api/activity")).json()["entries"]
+        assert any(a["kind"] == "studio.login" for a in acts)
+    assert PASSWORD not in caplog.text
+
+
+async def test_a_connected_host_still_asks_and_a_wrong_password_gets_nothing(env, server):
+    trust_key(env, server)
+    owner = Service(settings=settings(env["home"], env["rhome"]), ssh_connector=server.connector, auto_sync=False)
+    app = create_app(owner, env["token"], port=PORT)
+    async with app.router.lifespan_context(app), asgi_client(app) as person:
+        assert (await http_login(person, app))["state"] == "connected"
+        conns = len(server.conns)
+        # Someone else on this machine, with the token but not the password: the open session is no shortcut.
+        async with asgi_client(app) as other:
+            r = await other.post(f"/api/session/{HOST}/login", headers=env["auth"])
+            assert r.json()["state"] == "prompt"  # asks again, although casper is connected
+            res, rs = await session_login(other, password="nope-WRONG-secret")
+            assert res["state"] == "failed" and not other.cookies.get("credit_studio")
+            assert (await other.get("/api/runs")).status_code == 401
+            assert all("nope-WRONG-secret" not in r.text for r in rs)
+        assert len(server.conns) > conns  # a new SSH login really ran
+        # The person's own host session is untouched by the failed one.
+        assert (await person.get("/api/connection")).json()[0]["state"] == "connected"
+        # A correct one while connected: logs this browser in, keeps the host's existing session.
+        async with asgi_client(app) as second:
+            res, _ = await session_login(second)
+            assert res["state"] == "connected" and (await second.get("/api/runs")).status_code == 200
+        assert (await person.get("/api/connection")).json()[0]["state"] == "connected"
+
+
+async def test_a_new_host_key_is_never_trusted_without_a_session(env, server):
+    owner = Service(settings=settings(env["home"], env["rhome"]), ssh_connector=server.connector, auto_sync=False)
+    app = create_app(owner, env["token"], port=PORT)
+    async with app.router.lifespan_context(app), asgi_client(app) as c:
+        res = (await c.post(f"/api/session/{HOST}/login")).json()
+        assert res["state"] == "failed" and "host key" in res["error"] and "one-time link" in res["error"]
+        # It failed at the first step: no prompt was shown, so no credential could be sent.
+        assert not (env["home"] / "known_hosts").exists()
+
+
+async def test_a_server_that_asks_nothing_logs_no_browser_in(env, server):
+    trust_key(env, server)
+    server.no_auth = True
+    owner = Service(settings=settings(env["home"], env["rhome"]), ssh_connector=server.connector, auto_sync=False)
+    app = create_app(owner, env["token"], port=PORT)
+    async with app.router.lifespan_context(app), asgi_client(app) as c:
+        r = await c.post(f"/api/session/{HOST}/login")
+        res = r.json()
+        assert res["state"] == "failed" and "without asking" in res["error"]
+        assert not r.cookies.get("credit_studio") and (await c.get("/api/runs")).status_code == 401
+
+
+async def test_without_a_session_the_studios_own_connect_cant_be_continued_or_cancelled(env, server):
+    trust_key(env, server)
+    owner = Service(settings=settings(env["home"], env["rhome"]), ssh_connector=server.connector, auto_sync=False)
+    app = create_app(owner, env["token"], port=PORT)
+    async with app.router.lifespan_context(app), asgi_client(app) as person, asgi_client(app) as other:
+        await browser(person, app)
+        res = (await person.post(f"/api/hosts/{HOST}/login")).json()
+        assert res["state"] == "prompt"
+        lid = res["login_id"]
+        r = await other.post(f"/api/session/{HOST}/login/{lid}", json={"responses": [PASSWORD]})
+        assert r.status_code == 404  # not a fresh login: no session, no answering it
+        assert (await other.post(f"/api/session/{HOST}/login")).json()["state"] == "prompt"
+        # The person's Connect wasn't superseded by the other one's sign-in.
+        await person.post(f"/api/hosts/{HOST}/login/{lid}", json={"responses": [PASSWORD]})
+        r = await person.post(f"/api/hosts/{HOST}/login/{lid}", json={"responses": [DUO]})
+        assert r.json()["state"] == "connected"
 
 
 @pytest.mark.skipif(not remote_importable(), reason="credit.remote (cmd/miles-credit) not importable")

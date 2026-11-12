@@ -130,10 +130,15 @@ class _LoginAborted(Exception):
 
 class LoginSession:
     """One login attempt: ``prompt`` → (answers) → … → ``connected`` | ``failed``; ``confirm_host_key`` first
-    when the host key is new. Single use: it expires after ``ttl_s`` or its first failure."""
+    when the host key is new. Single use: it expires after ``ttl_s`` or its first failure.
 
-    def __init__(self, transport: "InprocSSHTransport", ttl_s: float = LOGIN_TTL_S):
+    A ``fresh`` login is how a browser without a studio session logs in to the studio (CONTRACTS "Logging in to
+    CREDIT Studio"): it always authenticates, even when the host is already connected, never trusts a new host key,
+    and says in ``verified`` whether the person's credentials were asked for and accepted."""
+
+    def __init__(self, transport: "InprocSSHTransport", ttl_s: float = LOGIN_TTL_S, fresh: bool = False):
         self.transport = transport
+        self.fresh = fresh
         self.id = "login-" + secrets.token_urlsafe(12)
         self.deadline = time.monotonic() + ttl_s
         self.state = "connecting"  # internal; never returned while a call waits for the next visible state
@@ -172,6 +177,8 @@ class LoginSession:
         }
         if self.state == "failed":
             out["error"] = self.error or "Login failed."
+        if self.fresh and self.state == "connected":
+            out["verified"] = self.prompted  # a server that let us in without asking proves nothing about the person
         return out
 
     # ---- transitions -----------------------------------------------------------
@@ -252,6 +259,10 @@ class _Client(asyncssh.SSHClient):
         s = self.session
         if s.pending_key is None or s.key_trusted:
             return
+        if s.fresh:  # trusting a key changes what every later login accepts: only a studio session may do it
+            raise _LoginAborted(f"This is the first connection to {self.transport.host}, so its host key isn't "
+                                "trusted yet; nothing was sent. Log in to CREDIT Studio with the one-time link "
+                                f"credit-studio printed, then Connect to {self.transport.host} there to check the key.")
         s.host_key = key_info(s.pending_key)
         trust = await s.ask("confirm_host_key")
         if trust is not True:
@@ -468,12 +479,15 @@ class InprocSSHTransport(Transport):
         return TransportError("needs_login", f"No SSH session to {self.host}{note}. {self.login_hint()}.")
 
     # ---- login (CONTRACTS "Logging in to an inproc host") ------------------------------------------------------------
-    async def begin_login(self) -> dict[str, Any]:
+    async def begin_login(self, fresh: bool = False) -> dict[str, Any]:
+        """Start a login. ``fresh``: see ``LoginSession``; it supersedes only other fresh logins, never the studio's
+        own Connect."""
         for s in list(self._logins.values()):
-            s.cancel("Superseded by a new login.")
-        self._logins.clear()
-        session = LoginSession(self, self.login_ttl_s)
-        if self._conn is not None:
+            if s.fresh or not fresh:
+                s.cancel("Superseded by a new login.")
+                self._logins.pop(s.id, None)
+        session = LoginSession(self, self.login_ttl_s, fresh=fresh)
+        if self._conn is not None and not fresh:
             session.state = "connected"
             return session.snapshot()
         self._logins[session.id] = session
@@ -483,8 +497,12 @@ class InprocSSHTransport(Transport):
         return snap
 
     async def continue_login(self, login_id: str, responses: list[str] | None = None,
-                             trust_host_key: bool = False) -> dict[str, Any]:  # fmt: skip
+                             trust_host_key: bool = False, fresh: bool | None = None) -> dict[str, Any]:  # fmt: skip
+        """Answer the current step. ``fresh`` (when given) must match the login's kind: a caller without a studio
+        session can't continue the studio's own Connect."""
         session = self._logins.get(login_id)
+        if session is not None and fresh is not None and session.fresh != fresh:
+            session = None
         if session is not None and session.expired:
             session.cancel("The login expired before it was completed; connect again.")
             self._logins.pop(login_id, None)

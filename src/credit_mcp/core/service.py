@@ -332,24 +332,28 @@ class Service:
         if not (self.is_owner or self.studio):
             raise ServiceError("unsupported", "log in from CREDIT Studio")
 
-    async def begin_login(self, host: str) -> dict[str, Any]:
+    async def begin_login(self, host: str, fresh: bool = False) -> dict[str, Any]:
         """Start logging in to an `inproc` host (CONTRACTS "Logging in to an inproc host").
 
-        Returns {login_id, state, prompts, instructions, host_key}."""
+        Returns {login_id, state, prompts, instructions, host_key}. `fresh`: a login that also logs a browser in to
+        the studio (CONTRACTS "Logging in to CREDIT Studio"); it always asks for credentials and, once connected,
+        adds `verified`."""
         t = self._inproc(host)
         self._login_allowed()
-        res = await t.session.begin_login()
+        res = await t.session.begin_login(fresh=fresh)
         self._after_login(t.host, res)
         return res
 
     async def continue_login(
-        self, host: str, login_id: str, responses: list[str] | None = None, trust_host_key: bool = False
+        self, host: str, login_id: str, responses: list[str] | None = None, trust_host_key: bool = False,
+        fresh: bool | None = None,
     ) -> dict[str, Any]:
         """Answer the prompts of a login, or confirm a first-seen host key
-        (CONTRACTS "Logging in to an inproc host")."""
+        (CONTRACTS "Logging in to an inproc host"). `fresh`, when given, must match how the login began."""
         t = self._inproc(host)
         self._login_allowed()
-        res = await t.session.continue_login(login_id, responses=responses, trust_host_key=trust_host_key)
+        res = await t.session.continue_login(login_id, responses=responses, trust_host_key=trust_host_key,
+                                             fresh=fresh)
         self._after_login(t.host, res)
         return res
 
