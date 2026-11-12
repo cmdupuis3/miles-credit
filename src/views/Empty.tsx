@@ -1,24 +1,44 @@
 // Empty, loading and error states (DESIGN §5.13).
 
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { ConnectDialog } from '../components/ConnectDialog';
 import { Cli, ErrorNote } from '../components/ui';
-import type { ApiError } from '../api/client';
+import { api, type ApiError } from '../api/client';
 import { href } from '../lib/router';
 import { hosts, hostsLoaded } from '../state/store';
 
 export function LoggedOut() {
+  const [hostNames, setHostNames] = useState<string[] | null>(null);
+  const [login, setLogin] = useState<string | null>(null);
+  useEffect(() => {
+    api.session().then((s) => setHostNames(s.hosts), () => setHostNames([]));
+  }, []);
   return (
     <div class="full">
       <div class="panel">
         <div class="brand"><span class="globe" aria-hidden="true" /> CREDIT Studio</div>
-        <h1>Not logged in</h1>
-        <p>Open the one-time link <code>credit-studio</code> printed in its terminal, or press Enter there for a new
-          one. A link works once, for 10 minutes.</p>
+        <h1>Log in</h1>
+        {hostNames?.length ? (
+          <>
+            <p>Log in with your HPC login: the password and Duo you use for it. That also connects the studio to the
+              host.</p>
+            <div class="row">
+              {hostNames.map((h) => (
+                <button type="button" class="btn primary" key={h} onClick={() => setLogin(h)}>Log in with {h}</button>
+              ))}
+            </div>
+            <p class="small muted">Or open the one-time link <code>credit-studio</code> printed in its terminal (press
+              Enter there for a new one). Use the link the first time you connect to a host, to check its host key.</p>
+          </>
+        ) : (
+          <p>Open the one-time link <code>credit-studio</code> printed in its terminal, or press Enter there for a new
+            one. A link works once, for 10 minutes.</p>
+        )}
         <p class="small muted">This happens after the studio restarts (sessions live only in its memory) or after 7
           days. Your runs keep going on HPC either way.</p>
         <div><button type="button" class="btn" onClick={() => location.reload()}>Reload</button></div>
       </div>
+      {login ? <ConnectDialog host={login} studio onClose={() => setLogin(null)} /> : null}
     </div>
   );
 }

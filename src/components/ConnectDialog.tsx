@@ -1,6 +1,9 @@
 // The Connect dialog (DESIGN §5.1, CONTRACTS "Logging in to an inproc host"): the host-key fingerprint on first
 // contact, then the password and Duo prompts relayed one by one. Nothing is stored: answers are read from the form,
 // sent, and the inputs cleared.
+//
+// `studio`: the same prompts log this browser in to CREDIT Studio (CONTRACTS "Logging in to CREDIT Studio"), from the
+// logged-out page. The studio sets the session cookie on the last step; the page then reloads with it.
 
 import type { JSX, TargetedEvent } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -15,12 +18,18 @@ type Phase =
   | { kind: 'waiting' }
   | { kind: 'failed'; message: string };
 
-export function ConnectDialog({ host, onClose }: { host: string; onClose: () => void }) {
+export function ConnectDialog({ host, onClose, studio = false }: { host: string; onClose: () => void;
+  studio?: boolean }) {
   const [phase, setPhase] = useState<Phase>({ kind: 'starting' });
   const form = useRef<HTMLFormElement>(null);
+  const begin = () => (studio ? api.sessionLogin(host) : api.login(host));
 
   const show = (step: LoginStep) => {
     if (step.state === 'connected') {
+      if (studio) {
+        location.reload();
+        return;
+      }
       onClose();
       void loadHosts();
       void syncNow();
@@ -35,7 +44,7 @@ export function ConnectDialog({ host, onClose }: { host: string; onClose: () => 
 
   useEffect(() => {
     let live = true;
-    api.login(host).then((s) => live && show(s), (e) => live && setPhase({ kind: 'failed', message: errorText(e) }));
+    begin().then((s) => live && show(s), (e) => live && setPhase({ kind: 'failed', message: errorText(e) }));
     return () => {
       live = false;
     };
@@ -59,7 +68,8 @@ export function ConnectDialog({ host, onClose }: { host: string; onClose: () => 
     }
     setPhase({ kind: 'waiting' });
     try {
-      show(await api.loginContinue(host, step.login_id!, body));
+      show(await (studio ? api.sessionLoginContinue(host, step.login_id!, body)
+        : api.loginContinue(host, step.login_id!, body)));
     } catch (err) {
       setPhase({ kind: 'failed', message: errorText(err) });
     }
@@ -110,20 +120,21 @@ export function ConnectDialog({ host, onClose }: { host: string; onClose: () => 
             )}
           </div>
         ))}
-        <p class="small muted">Sent to {host} and forgotten: the studio holds only the open session, in memory.</p>
+        <p class="small muted">Sent to {host} and forgotten: the studio holds only the open session, in memory.
+          {studio ? ' Logging in to ' + host + ' also logs this browser in to CREDIT Studio.' : ''}</p>
       </div>
     );
   }
 
   return (
-    <Dialog title={`Connect to ${host}`} onClose={onClose}
+    <Dialog title={studio ? `Log in with ${host}` : `Connect to ${host}`} onClose={onClose}
       footer={
         <>
           <button type="button" class="btn" onClick={onClose}>{phase.kind === 'failed' ? 'Close' : 'Cancel'}</button>
           {phase.kind === 'failed' ? (
             <button type="button" class="btn primary" onClick={() => {
               setPhase({ kind: 'starting' });
-              api.login(host).then(show, (e) => setPhase({ kind: 'failed', message: errorText(e) }));
+              begin().then(show, (e) => setPhase({ kind: 'failed', message: errorText(e) }));
             }}>Try again</button>
           ) : primary ? (
             <button type="submit" form="connect-form" class="btn primary">{primary}</button>

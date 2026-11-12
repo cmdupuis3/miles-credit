@@ -10,9 +10,10 @@ standing in for `python -m credit.remote` on a login node. The scenarios follow 
 - era5_crossformer_dbg  failed: CUDA out of memory in epoch 0
 
 and two hosts: `casper` (connected) and `derecho`, an in-process host that needs Connect: confirm the host key, then
-any password and any Duo answer. One more experiment appears there once you're in.
+any password and any Duo answer. One more experiment appears there once you're in. Once its key is trusted, the
+logged-out page can log a browser in with derecho too (any password and Duo).
 
-    ../credit-mcp/.venv/bin/python dev/fake_studio.py               # http://127.0.0.1:8766, prints a login link
+    ../credit-mcp/.venv/bin/python dev/fake_studio.py               # http://localhost:8766, prints a login link
     ../credit-mcp/.venv/bin/python dev/fake_studio.py --offline     # same data, casper unreachable: stale states
 
 Type `offline`, `online`, `link`, `show [note]` (Claude's show_in_studio), `guide` (a demo guide_user) or `quit`
@@ -46,7 +47,8 @@ from credit_mcp.core.settings import HostProfile, ensure_token
 from credit_mcp.core.timeutil import parse_ts
 from credit_mcp.core.transport import TransportError
 from credit_mcp.models import ConnectionStatus, GuideStepIn
-from credit_mcp.faces.http_app import create_app
+from credit_mcp.service_api import ServiceError
+from credit_mcp.faces.http_app import create_app, link_url
 from credit_mcp.faces.mcp_server import _tool_activity
 
 HERE = Path(__file__).resolve().parent
@@ -250,6 +252,7 @@ class FakeLoginSession(FakeTransport):
         self.connected = False
         self.trusted = False
         self.logins: dict[str, str] = {}
+        self.fresh: set[str] = set()  # login ids that log a browser in to the studio
         self.since = 0.0
 
     def login_hint(self) -> str:
@@ -277,14 +280,27 @@ class FakeLoginSession(FakeTransport):
         return {**base, "state": "prompt", "instructions": "Duo two-factor login for you\n\n 1. Duo Push to XXX-XXX-1234",
                 "prompts": [{"prompt": "Passcode or option (1-1):", "echo": True}]}
 
-    async def begin_login(self) -> dict[str, Any]:
+    async def begin_login(self, fresh: bool = False) -> dict[str, Any]:
+        """`fresh`: logging a browser in to the studio (CONTRACTS "Logging in to CREDIT Studio"): always asks, even
+        when connected, and never trusts a new host key."""
         await asyncio.sleep(0.4)
-        return self._step(secrets.token_hex(4), "password" if self.trusted else "key")
+        login_id = secrets.token_hex(4)
+        if fresh and not self.trusted:
+            return {"login_id": login_id, "state": "failed", "prompts": [], "host_key": None,
+                    "error": f"This is the first connection to {self.host}, so its host key isn't trusted yet; nothing "
+                             "was sent. Log in with the one-time link, then Connect there to check the key."}
+        if fresh:
+            self.fresh.add(login_id)
+        elif self.connected:
+            return {"login_id": login_id, "state": "connected", "prompts": [], "host_key": None}
+        return self._step(login_id, "password" if self.trusted else "key")
 
     async def continue_login(self, login_id: str, responses: list[str] | None = None,
-                             trust_host_key: bool = False) -> dict[str, Any]:
-        stage = self.logins.pop(login_id, None)
+                             trust_host_key: bool = False, fresh: bool | None = None) -> dict[str, Any]:
         failed = {"login_id": None, "state": "failed", "prompts": [], "host_key": None}
+        if fresh is not None and (login_id in self.fresh) != fresh:
+            raise ServiceError("not_found", "Unknown or expired login id; start the login again.")
+        stage = self.logins.pop(login_id, None)
         if stage is None:
             return {**failed, "error": "This login expired. Start again."}
         await asyncio.sleep(0.5)
@@ -298,8 +314,10 @@ class FakeLoginSession(FakeTransport):
         if stage == "password":
             return self._step(login_id, "duo")
         await asyncio.sleep(1.5)  # the Duo push
-        self.connected, self.since = True, time.time()
-        return {"login_id": login_id, "state": "connected", "prompts": [], "host_key": None}
+        if not self.connected:
+            self.connected, self.since = True, time.time()
+        done = {"login_id": login_id, "state": "connected", "prompts": [], "host_key": None}
+        return {**done, "verified": True} if login_id in self.fresh else done
 
     async def logout(self) -> None:
         self.connected = False
@@ -663,7 +681,7 @@ def main() -> None:
     service.settings.default_host = "casper"
     token = ensure_token(home)
     app = create_app(service, token, port=args.port)
-    url = f"http://127.0.0.1:{args.port}"
+    url = link_url(args.port, "127.0.0.1")
 
     def link() -> None:
         print(f"CREDIT Studio (fake HPC): {url}/login?t={app.state.login_codes.issue()}", flush=True)

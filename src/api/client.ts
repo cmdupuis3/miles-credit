@@ -127,6 +127,12 @@ export const api = {
   loginContinue: (host: string, loginId: string, body: { responses?: string[]; trust_host_key?: boolean }) =>
     post<LoginStep>(`/api/hosts/${enc(host)}/login/${enc(loginId)}`, body),
   logout: (host: string) => post<{ ok: boolean }>(`/api/hosts/${enc(host)}/logout`),
+  /** No session needed: whether this browser is logged in, and the hosts whose login also logs it in. */
+  session: () => get<{ logged_in: boolean; hosts: string[] }>('/api/session'),
+  /** Logging this browser in with a host's own login (password + Duo); the last step sets the session cookie. */
+  sessionLogin: (host: string) => post<LoginStep>(`/api/session/${enc(host)}/login`),
+  sessionLoginContinue: (host: string, loginId: string, body: { responses?: string[] }) =>
+    post<LoginStep>(`/api/session/${enc(host)}/login/${enc(loginId)}`, body),
 
   /** The activity log both the person and Claude write (DESIGN §5.10), newest first. */
   activity: (q: { limit?: number; before?: number } = {}) => get<ActivityPage>('/api/activity', q),

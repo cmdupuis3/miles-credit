@@ -238,8 +238,12 @@ export function startStore(): void {
   if (started) return;
   started = true;
   void Promise.all([loadHosts(), loadRuns(true), loadApprovals()]);
-  openStream({ types: GLOBAL_TYPES }, onEvent, (s) => {
+  const stream = openStream({ types: GLOBAL_TYPES }, onEvent, (s) => {
     streamStatus.value = s;
+  });
+  // Logged out, the stream would only retry into 401s; logging in reloads the page, which opens a new one.
+  effect(() => {
+    if (loggedOut.value) stream.close();
   });
   setInterval(() => {
     now.value = Date.now();
