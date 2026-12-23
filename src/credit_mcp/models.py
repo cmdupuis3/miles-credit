@@ -57,6 +57,11 @@ class Finding(_Model):
     where: str
     message: str
     fix: str | None = None
+    config_key: str | None = Field(
+        None,
+        description="The dotted config key the fix changes, when it points at one, e.g. trainer.train_batch_size "
+        "(diagnose_run); the GUI links it to that field.",
+    )
 
 
 class CheckResult(_Model):
@@ -192,6 +197,25 @@ class Checkpoint(_Model):
     at: datetime | None = None
 
 
+class RolloutProgress(_Model):
+    """The forecasts a rollout has written, from its latest `rollout.progress` event (CONTRACTS "Run state and
+    health")."""
+
+    inits_done: int | None = Field(None, description="Forecasts (init times) written so far.")
+    inits_total: int | None = Field(None, description="Forecasts the rollout will write.")
+    last_init: str | None = Field(None, description="Init time of the last forecast written (ISO, naive UTC).")
+    first_init: str | None = Field(None, description="The first planned init time.")
+    last_init_planned: str | None = Field(None, description="The last planned init time.")
+    steps_per_init: int | None = Field(None, description="Forecast steps (lead times) per init.")
+    checkpoint: str | None = Field(None, description="The checkpoint file the model was loaded from.")
+    checkpoint_epoch: int | None = Field(
+        None,
+        description="0-based epoch of that checkpoint: from the event, else from the newest `checkpoint.saved` of "
+        "that path on the host before the rollout started.",
+    )
+    at: datetime | None = Field(None, description="Time of the event.")
+
+
 class EpochTail(_Model):
     """The last epochs of one loss column, enough for a sparkline (CONTRACTS "Run state and health")."""
 
@@ -238,6 +262,7 @@ class RunSnapshot(_Model):
     )
     best: dict[str, Any] | None = Field(None, description="{epoch, metric, value} of the best validation row.")
     last_checkpoint: Checkpoint | None = None
+    rollout: RolloutProgress | None = Field(None, description="Rollout and realtime runs: forecasts written so far.")
     stop_reason: str | None = None
     error: dict[str, Any] | None = None
     parent_run_id: str | None = None
@@ -423,7 +448,7 @@ class StudioFocus(_Model):
     view: str = Field("", description="all, exp, approvals, activity, new, ...")
     save_loc: str | None = Field(None, description="The experiment open, if any.")
     run_id: str | None = None
-    tab: str | None = Field(None, description="monitor, config, launch, results or files.")
+    tab: str | None = Field(None, description="setup, training, testing, inference or files.")
     config_path: str | None = None
     draft_ops: list[EditOp] = Field(default_factory=list, description="Unsaved edits to config_path.")
     visible: bool = True
@@ -431,18 +456,20 @@ class StudioFocus(_Model):
 
 
 # What a guide step can point at in CREDIT Studio's GUI (CONTRACTS "Guides"). The GUI marks these elements with
-# `data-guide="<target>"`; its tests check that every fixed target is marked somewhere.
+# `data-guide="<target>"`; its tests check that every fixed target is marked somewhere. `button:launch` is a stage's
+# action button (Start training, Resume, Roll out, ...) that opens the launch dialog; `panel:plan` and `button:submit`
+# are inside that dialog.
 GUIDE_FIXED_TARGETS = (
     "nav:new", "nav:all", "nav:approvals", "nav:activity", "button:sync",
     "panel:loss", "panel:vars", "panel:log", "panel:jobs", "button:resume", "button:cancel",
     "panel:changes", "button:save", "button:discard",
-    "panel:plan", "button:submit",
+    "button:launch", "panel:plan", "button:submit",
     "panel:rollouts",
 )  # fmt: skip
 GUIDE_PATTERNS = {
     "experiment": "the experiment in the rail (give save_loc or run_id)",
-    "tab:<monitor|config|launch|results|files>": "a tab of the experiment",
-    "field:<dotted.path>": "a config field on the Config tab, e.g. field:trainer.num_epoch",
+    "tab:<setup|training|testing|inference|files>": "a tab of the experiment",
+    "field:<dotted.path>": "a config field on the Setup tab, e.g. field:trainer.num_epoch",
     "approval:<approval_id>": "an approval card",
     "button:connect:<host>": "a host's Connect button",
 }
@@ -450,7 +477,7 @@ GUIDE_MAX_STEPS = 12
 
 
 class GuideStepIn(_Model):
-    target: str = Field(description="What to highlight: one of the guide targets, e.g. tab:config or button:save.")
+    target: str = Field(description="What to highlight: one of the guide targets, e.g. tab:setup or button:save.")
     note: str = Field("", description="One short line shown with the step.")
     save_loc: str | None = Field(None, description="The experiment the step is in, when it's on an experiment page.")
     run_id: str | None = Field(None, description="Or the run, which names its experiment.")

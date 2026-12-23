@@ -208,7 +208,9 @@ class FakeHPC:
         with _LOCK:
             env = {"CREDIT_HOME": str(self.credit_home), "CREDIT_PBS_BIN": str(self.bin),
                    "CREDIT_SLURM_BIN": str(self.bin),
-                   "CREDIT_REMOTE_ALLOW": None if self.roots is None else ":".join(map(str, self.roots))}  # fmt: skip
+                   "CREDIT_REMOTE_ALLOW": None if self.roots is None else ":".join(map(str, self.roots)),
+                   # CREDIT has no built-in PBS account any more; a login shell on HPC usually exports one.
+                   "PBS_ACCOUNT": self.target_defaults.get("account")}  # fmt: skip
             saved_env = {k: os.environ.get(k) for k in env}
             clock, host = _ClockTime(self.clock), _Host(self.hostname)
             patches = [
@@ -648,6 +650,34 @@ class FakeHPC:
         ckpt.write_bytes(b"ckpt")
         if proc:
             self.emit(run_id, jk, "proc", "checkpoint.saved", {"path": str(ckpt), "epoch": epoch, "kind": "latest"})
+
+    def rollout_progress(self, run_id: str, index: int, inits_done: int, inits_total: int, init: str | None = None,
+                         steps: int = 40, init_range: tuple[str, str] | None = None, checkpoint: str | None = None,
+                         checkpoint_epoch: int | None = None) -> None:  # fmt: skip
+        """``rollout.progress`` as ``rollout_gen2.py`` writes it (``credit.events.EventSink.rollout_progress``)."""
+        jk = self.job_of(run_id, index)["job_key"]
+        self.emit(run_id, jk, "proc", "rollout.progress", {
+            "inits_done": inits_done, "inits_total": inits_total, "init": init,
+            "init_range": list(init_range) if init_range else None, "steps_per_init": steps,
+            "checkpoint": checkpoint, "checkpoint_epoch": checkpoint_epoch})  # fmt: skip
+
+    def rollout_forecast(self, run_id: str, index: int, init: str, inits_done: int, inits_total: int, steps: int = 40,
+                         init_range: tuple[str, str] | None = None, checkpoint: str | None = None,
+                         lead_hours: tuple[int, ...] = (6, 120, 240)) -> list[Path]:  # fmt: skip
+        """One forecast of a rollout: NetCDF stubs under ``<save_loc>/forecasts/<YYYY-MM-DDTHH>/``, its log line,
+        then ``rollout.progress``. *init* is ISO 8601 (``2020-01-01T00:00:00``). Returns the files."""
+        jk = self.job_of(run_id, index)["job_key"]
+        label = init[:13]
+        out = Path(self.run_json(run_id)["save_loc"]) / "forecasts" / label
+        out.mkdir(parents=True, exist_ok=True)
+        files = []
+        for fh in lead_hours:
+            p = out / f"pred_{label}_{fh:03d}.nc"
+            p.write_bytes(b"CDF\x01" + b"\0" * 2048)
+            files.append(p)
+        self.append_log(run_id, jk, f"INFO credit.rollout: init {label}: {steps} steps written\n")
+        self.rollout_progress(run_id, index, inits_done, inits_total, init, steps, init_range, checkpoint)
+        return files
 
     def _started_at(self, run_id: str, jk: str) -> str:
         p = self.run_dir(run_id) / "events" / f"{jk}.script.jsonl"

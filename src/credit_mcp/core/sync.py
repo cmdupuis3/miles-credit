@@ -447,7 +447,7 @@ class SyncEngine:
         new = snap.model_dump(mode="json")
         new["stale"] = False
         self.cache.set_snapshot(run_id, new)
-        keys = ("state", "health", "progress", "latest_epoch", "detail")
+        keys = ("state", "health", "progress", "latest_epoch", "detail", "rollout")
         changed = old is None or any(old.get(k) != new.get(k) for k in keys)
         if changed:
             self.emit(run_id, row["host"], "run.updated",

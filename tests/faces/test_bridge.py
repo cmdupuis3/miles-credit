@@ -56,7 +56,7 @@ async def test_the_user_acts_and_claude_catches_up(world):
     assert ctx.studio and not ctx.gui_open and ctx.focus is None and ctx.unseen == 0
 
     # The GUI reports its focus and a view; the studio logs the cancel itself.
-    focus = {"route": "#/x/a/monitor", "view": "exp", "save_loc": save_loc, "run_id": rid, "tab": "config",
+    focus = {"route": "#/x/a/training", "view": "exp", "save_loc": save_loc, "run_id": rid, "tab": "setup",
              "config_path": "/c.yml", "draft_ops": [{"op": "set", "path": "trainer.num_epoch", "value": 6}]}
     assert (await browser.put("/api/studio/focus", json=focus)).status_code == 200
     r = await browser.post("/api/activity", json={"kind": "view", "text": "Opened exp · Monitor", "run_id": rid,
@@ -117,11 +117,15 @@ async def test_show_in_studio_sends_an_event_the_gui_can_open(world):
     hpc, stdio, studio = world["hpc"], world["stdio"], world["studio"]
     rid = hpc.create_run()
     await studio.sync()
-    res = await stdio.show_in_studio(run_id=rid, tab="monitor", note="  the loss\njumps at epoch 34 ")
+    res = await stdio.show_in_studio(run_id=rid, tab="training", note="  the loss\njumps at epoch 34 ")
     assert res["shown"] and res["gui_open"] is False  # no browser has reported a focus
     ev = (await studio.get_events(types=["studio.show"])).events[-1]
-    assert ev.data["run_id"] == rid and ev.data["tab"] == "monitor" and ev.data["note"] == "the loss jumps at epoch 34"
+    assert ev.data["run_id"] == rid and ev.data["tab"] == "training" and ev.data["note"] == "the loss jumps at epoch 34"
     assert ev.data["save_loc"]
+    # Older clients still name the tabs from before the lifecycle tabs; the event carries the new name.
+    for old, new in (("monitor", "training"), ("config", "setup"), ("launch", "training"), ("results", "inference")):
+        await stdio.show_in_studio(run_id=rid, tab=old)
+        assert (await studio.get_events(types=["studio.show"])).events[-1].data["tab"] == new
     with pytest.raises(ServiceError) as e:
         await stdio.show_in_studio(run_id=rid, tab="dashboard")
     assert e.value.code == "bad_request"
@@ -149,12 +153,12 @@ async def test_the_guide_pops_as_the_user_clicks_and_logs_each_click(world):
     rid = hpc.create_run()
     await studio.sync()
     g = await stdio.set_guide([GuideStepIn(target="experiment", run_id=rid),
-                               GuideStepIn(target="tab:config", run_id=rid, note="  the   epochs are here "),
+                               GuideStepIn(target="tab:setup", run_id=rid, note="  the   epochs are here "),
                                GuideStepIn(target="button:save", run_id=rid)])  # fmt: skip
-    assert [s.target for s in g.steps] == ["experiment", "tab:config", "button:save"]
+    assert [s.target for s in g.steps] == ["experiment", "tab:setup", "button:save"]
     assert g.steps[0].save_loc and g.steps[1].note == "the epochs are here"
     ev = (await studio.get_events(types=["studio.guide"])).events[-1]
-    assert [s["target"] for s in ev.data["steps"]] == ["experiment", "tab:config", "button:save"]
+    assert [s["target"] for s in ev.data["steps"]] == ["experiment", "tab:setup", "button:save"]
 
     # The browser restores it on load; only the browser pops, and only the top.
     assert [s["id"] for s in (await browser.get("/api/studio/guide")).json()["steps"]] == [s.id for s in g.steps]
@@ -163,14 +167,14 @@ async def test_the_guide_pops_as_the_user_clicks_and_logs_each_click(world):
     r = await browser.post("/api/studio/guide/pop", json={"id": g.steps[1].id})
     assert r.status_code == 200 and r.json()["done"] == 0  # not the top: nothing happens
     r = await browser.post("/api/studio/guide/pop", json={"id": g.steps[0].id})
-    assert r.json()["done"] == 1 and [s["target"] for s in r.json()["steps"]] == ["tab:config", "button:save"]
+    assert r.json()["done"] == 1 and [s["target"] for s in r.json()["steps"]] == ["tab:setup", "button:save"]
     r = await browser.post("/api/studio/guide/pop", json={"id": g.steps[1].id, "how": "skipped"})
     assert r.json()["skipped"] == 1
 
     ctx = await stdio.studio_context()
     assert [e.kind for e in ctx.activity] == ["guide.clicked", "guide.skipped"]
     assert ctx.activity[0].text == "Clicked experiment: step 1 of 3 of Claude's guide."
-    assert ctx.activity[1].text == "Skipped tab:config (the epochs are here): step 2 of 3 of Claude's guide."
+    assert ctx.activity[1].text == "Skipped tab:setup (the epochs are here): step 2 of 3 of Claude's guide."
     assert ctx.guide.done == 2 and [s.target for s in ctx.guide.steps] == ["button:save"]
 
     # Stopping it from the browser is the user's; Claude hears of it.
@@ -189,9 +193,14 @@ async def test_guide_targets_are_checked(world):
         await stdio.set_guide([GuideStepIn(target="nav:all")] * 13)
     assert e.value.code == "bad_request"
     with pytest.raises(ServiceError) as e:
-        await stdio.set_guide([GuideStepIn(target="tab:config", run_id="train-nope")])
+        await stdio.set_guide([GuideStepIn(target="tab:setup", run_id="train-nope")])
     assert e.value.code == "unknown_run"
     ok = await stdio.set_guide([GuideStepIn(target="field:data.source.ERA5.levels"),
-                                GuideStepIn(target="button:connect:derecho"), GuideStepIn(target="nav:activity")])
-    assert len(ok.steps) == 3
+                                GuideStepIn(target="button:connect:derecho"), GuideStepIn(target="nav:activity"),
+                                GuideStepIn(target="button:launch")])  # fmt: skip
+    assert len(ok.steps) == 4
+    # The tabs from before the lifecycle tabs map to the new ones.
+    old = await stdio.set_guide([GuideStepIn(target=f"tab:{t}") for t in ("monitor", "config", "launch", "results")]
+                                + [GuideStepIn(target="tab:testing")])  # fmt: skip
+    assert [x.target for x in old.steps] == ["tab:training", "tab:setup", "tab:training", "tab:inference", "tab:testing"]
     assert (await stdio.set_guide([])).steps == []

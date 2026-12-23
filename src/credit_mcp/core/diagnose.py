@@ -17,8 +17,9 @@ from typing import Any
 from ..models import Diagnosis, Finding, RunSnapshot
 
 
-def _f(severity: str, where: str, message: str, fix: str | None = None) -> Finding:
-    return Finding(severity=severity, where=where, message=message, fix=fix)  # type: ignore[arg-type]
+def _f(severity: str, where: str, message: str, fix: str | None = None, config_key: str | None = None) -> Finding:
+    """A finding; `config_key` only when the fix points at one obvious config key."""
+    return Finding(severity=severity, where=where, message=message, fix=fix, config_key=config_key)  # type: ignore[arg-type]
 
 
 def _epochs(n: int) -> str:
@@ -69,6 +70,7 @@ def diagnose(
             "The GPU ran out of memory (CUDA OOM).",
             "Lower trainer.train_batch_size, enable mixed precision (trainer.amp / mixed_precision) or activation "
             "checkpointing, or shard with trainer.mode: fsdp across more GPUs.",
+            config_key="trainer.train_batch_size",
         ))  # fmt: skip
         nxt.append("edit_config: reduce trainer.train_batch_size, then resume_run")
 
@@ -81,6 +83,7 @@ def diagnose(
             "or unreadable from the compute node.",
             "Set trainer.thread_workers: 1 (or 0 on Derecho multi-node) and trainer.prefetch_factor: 1; check the "
             "data paths are readable from compute nodes.",
+            config_key="trainer.thread_workers",
         ))  # fmt: skip
         nxt.append("edit_config: trainer.thread_workers=1, trainer.prefetch_factor=1")
     elif re.search(r"dataloader worker \(pid[^)]*\) (is killed|exited unexpectedly)|killed by signal: killed", low):
@@ -88,6 +91,7 @@ def diagnose(
             "error", "trainer.thread_workers",
             "A DataLoader worker was killed, typically by the host running out of RAM.",
             "Reduce trainer.thread_workers to 1 or 0, or trainer.prefetch_factor to 1.",
+            config_key="trainer.thread_workers",
         ))  # fmt: skip
 
     # ---- rendezvous ---------------------------------------------------------
@@ -122,6 +126,7 @@ def diagnose(
             msg + ".",
             "Lower trainer.num_epoch (epochs per job) so a job finishes inside its walltime, or ask for more "
             "walltime; then resume_run to continue from the checkpoint.",
+            config_key="trainer.num_epoch",
         ))  # fmt: skip
         nxt.append(f"resume_run({rid})")
     elif signal == "TERM" and snap.state != "cancelled":
@@ -165,6 +170,7 @@ def diagnose(
             "A checkpoint was expected but not found.",
             "For a first run set trainer.load_weights: False (and load_optimizer: False); otherwise check save_loc "
             "points at the run that wrote the checkpoint.",
+            config_key="trainer.load_weights",
         ))  # fmt: skip
 
     # ---- loss scale / plateau (from the table's healthy-training notes) --------------

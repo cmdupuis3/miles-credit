@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from ..models import Checkpoint, CliActions, EpochTail, JobView, Progress, RunSnapshot
+from ..models import Checkpoint, CliActions, EpochTail, JobView, Progress, RolloutProgress, RunSnapshot
 from .cache import Cache
 from .timeutil import fmt_hms, parse_hms, parse_ts
 from .timeutil import num as _num
@@ -32,6 +32,7 @@ ACTIVITY_TYPES = [
     "train.progress",
     "train.epoch",
     "checkpoint.saved",
+    "rollout.progress",
     "rollout.forecast",
     "rollout.step",
     "output.written",
@@ -67,6 +68,7 @@ class RunFacts:
     missing: bool = False
     stale: bool = False
     partial_submit: dict[str, Any] | None = None
+    rollout_checkpoint_epoch: int | None = None  # from another run's checkpoint.saved (gather)
 
 
 def gather(cache: Cache, run_id: str) -> RunFacts | None:
@@ -98,6 +100,12 @@ def gather(cache: Cache, run_id: str) -> RunFacts | None:
     f.csv_columns, f.csv_rows = cache.csv(run_id)
     f.logs = cache.log_tails(run_id)
     f.partial_submit = cache.kv_get(f"partial_submit:{run_id}")
+    rp = f.activity_last.get("rollout.progress")
+    rd = (rp or {}).get("data") or {}
+    if rp and rd.get("checkpoint") and rd.get("checkpoint_epoch") is None:
+        # The checkpoint as it was when the rollout's process started (sync's `latest` mode may drop the first event).
+        started = (f.proc.get(rp.get("job_key") or "") or {}).get("started") or rp.get("ts")
+        f.rollout_checkpoint_epoch = cache.checkpoint_epoch(f.host, str(rd["checkpoint"]), started)
     return f
 
 
@@ -357,6 +365,8 @@ def derive(f: RunFacts, now: datetime) -> RunSnapshot:
     current = next((j for j in jobs if j.status == "running"), None)
     progress, frame = _progress(f, kind, current, latest_epoch)
 
+    rollout = _rollout(f) if kind in ("rollout", "realtime") else None
+
     # ---- checkpoint -----------------------------------------------------
     last_cp = None
     if f.last_checkpoint:
@@ -515,7 +525,7 @@ def derive(f: RunFacts, now: datetime) -> RunSnapshot:
     # ---- detail ------------------------------------------------------------
     detail = _detail(
         state, kind, jobs, current, progress, epochs_total, epochs_done, cp_epoch, cp_from_csv, removed,
-        focus, stop_reason, stopped_epoch, error, cancelled,
+        focus, stop_reason, stopped_epoch, error, cancelled, rollout,
     )  # fmt: skip
 
     name = rj.get("name") or led.get("name") or f.run_id
@@ -544,6 +554,7 @@ def derive(f: RunFacts, now: datetime) -> RunSnapshot:
         epoch_tail=_epoch_tail(rows, latest_epoch) if kind == "train" else None,
         best=best,
         last_checkpoint=last_cp,
+        rollout=rollout,
         stop_reason=stop_reason,
         error=error,
         parent_run_id=rj.get("parent_run_id") or led.get("parent_run_id"),
@@ -714,6 +725,31 @@ def _progress(
     return None, frame
 
 
+def _iso(v: Any) -> str | None:
+    return None if v is None or v == "" else str(v)
+
+
+def _rollout(f: RunFacts) -> RolloutProgress | None:
+    """The latest ``rollout.progress`` (remote-protocol.md "rollout.progress"), as ``RunSnapshot.rollout``."""
+    ev = f.activity_last.get("rollout.progress")
+    if not ev:
+        return None
+    d = ev.get("data") or {}
+    rng = d.get("init_range") if isinstance(d.get("init_range"), list) else []
+    epoch = _int(d.get("checkpoint_epoch"))
+    return RolloutProgress(
+        inits_done=_int(d.get("inits_done")),
+        inits_total=_int(d.get("inits_total")),
+        last_init=_iso(d.get("init")),
+        first_init=_iso(rng[0]) if len(rng) == 2 else None,
+        last_init_planned=_iso(rng[1]) if len(rng) == 2 else None,
+        steps_per_init=_int(d.get("steps_per_init")),
+        checkpoint=_iso(d.get("checkpoint")),
+        checkpoint_epoch=epoch if epoch is not None else f.rollout_checkpoint_epoch,
+        at=parse_ts(ev.get("ts")),
+    )
+
+
 def _batch_rate(pe: list[dict[str, Any]]) -> float | None:
     """Batches per second from the last two progress events of the same epoch."""
     if len(pe) < 2:
@@ -863,6 +899,7 @@ def _detail(
     stopped_epoch: int | None,
     error: dict[str, Any] | None,
     cancelled: dict[str, Any] | None,
+    rollout: RolloutProgress | None = None,
 ) -> str:
     n = len(jobs)
     parts: list[str] = []
@@ -874,6 +911,10 @@ def _detail(
             " (per training_log.csv)" if cp_from_csv else ""
         )
     epochs_text = f"{epochs_done} of {epochs_total} epochs done" if epochs_done and epochs_total else None
+    inits_text = None
+    if rollout is not None and rollout.inits_done is not None:
+        of = f" of {rollout.inits_total}" if rollout.inits_total else ""
+        inits_text = f"{rollout.inits_done}{of} inits written"
     if state == "queued":
         q = next((j for j in jobs if j.status == "queued"), None)
         parts.append("Queued")
@@ -889,6 +930,8 @@ def _detail(
     elif state == "running":
         if kind == "train" and progress and progress.epoch is not None:
             parts.append(f"Epoch {progress.epoch + 1}" + (f" of {epochs_total}" if epochs_total else ""))
+        elif inits_text:
+            parts.append(f"Running · {inits_text}")
         elif kind != "train" and progress and progress.batch is not None:
             parts.append(f"Running · step {progress.batch}" + (f" of {progress.batches}" if progress.batches else ""))
         else:
@@ -912,6 +955,8 @@ def _detail(
         parts.append(f"{head}: {cause}" if cause else head)
         if cp_text:
             parts.append(cp_text)
+        if inits_text:
+            parts.append(inits_text)
         if removed:
             parts.append(f"{_range_text(removed)} removed (afterok)")
     elif state == "stopped":
@@ -922,6 +967,8 @@ def _detail(
             parts.append("Completed · early stop" + (f" at epoch {stopped_epoch + 1}" if stopped_epoch is not None else ""))
         elif kind == "train" and epochs_done:
             parts.append(f"Completed · {epochs_done} epochs")
+        elif inits_text:
+            parts.append(f"Completed · {inits_text}")
         else:
             parts.append("Completed")
     elif state == "cancelled":
@@ -930,6 +977,8 @@ def _detail(
             parts.append("pending jobs only")
         if cp_text:
             parts.append(cp_text)
+        if inits_text:
+            parts.append(inits_text)
     else:
         parts.append("State unknown")
         if not jobs:

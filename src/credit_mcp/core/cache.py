@@ -604,6 +604,22 @@ class Cache:
             args.append(int(limit))
         return [self._event_row(r) for r in self._q(sql, args)]
 
+    def checkpoint_epoch(self, host: str, path: str, before: str | None) -> int | None:
+        """The epoch of the newest ``checkpoint.saved`` of *path* by any run on *host* at or before *before* (a
+        timestamp; None: any time): which epoch a rollout loaded."""
+        needle = json.dumps(path)  # as _j stores it, quotes included
+        sql = "SELECT ts, data FROM events WHERE type='checkpoint.saved' AND host=? AND instr(data, ?) > 0"
+        args: list[Any] = [host, needle]
+        if before:
+            sql += " AND ts<=?"
+            args.append(before)
+        for r in self._q(sql + " ORDER BY ts DESC", args):
+            d = _l(r["data"]) or {}
+            epoch = d.get("epoch")
+            if d.get("path") == path and isinstance(epoch, (int, float)) and not isinstance(epoch, bool):
+                return int(epoch)
+        return None
+
     def last_event(self, run_id: str, typ: str, job_key: str | None = None) -> dict[str, Any] | None:
         evs = self.events_of(run_id, [typ], limit=1, newest_first=True, job_key=job_key)
         return evs[0] if evs else None

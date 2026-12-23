@@ -110,7 +110,8 @@ async def test_signal_exception_is_not_a_separate_error(svc, hpc):
     d = await svc.diagnose_run(rid)
     assert d.traceback_tail and "SignalException" in d.traceback_tail  # the log really was read
     assert not any("SignalException" in f.message for f in d.findings)
-    assert any(f.where == "trainer.num_epoch" and "after 1 epoch" in f.message for f in d.findings)
+    wall = next(f for f in d.findings if f.where == "trainer.num_epoch" and "after 1 epoch" in f.message)
+    assert wall.config_key == "trainer.num_epoch"
 
 
 async def test_earlier_failed_job_is_mentioned(svc, hpc):
@@ -123,6 +124,7 @@ async def test_earlier_failed_job_is_mentioned(svc, hpc):
     await snap_of(svc, rid)
     d = await svc.diagnose_run(rid)
     assert any(f.where == "chain" and "exit 1" in f.message for f in d.findings)
+    assert all(f.config_key is None for f in d.findings if f.where == "chain")  # no one key fixes these
 
 
 async def test_chain_end_is_stopped_and_completion(svc, hpc):
@@ -158,6 +160,39 @@ async def test_rollout_completed_and_cancelled(svc, hpc):
     assert len(res.cancelled) == 2
     s = await svc.get_run(rid2, max_age_s=None)
     assert s.state == "cancelled" and s.detail.startswith("Cancelled")
+
+
+async def test_rollout_progress(svc, hpc):
+    """rollout.progress (remote-protocol.md) becomes RunSnapshot.rollout; the checkpoint's epoch comes from the train
+    run that saved it when the event doesn't say."""
+    train = hpc.create_run(jobs=1, epochs_total=2, epochs_per_job=2)
+    hpc.start_job(train, 1)
+    hpc.train_epoch(train, 1, epoch=0, batches=2)
+    hpc.train_epoch(train, 1, epoch=1, batches=2)
+    hpc.finish_job(train, 1, 0)
+    ckpt = str(hpc.home / "runs" / train / "checkpoint.pt")
+    rid = hpc.create_run(kind="rollout", jobs=1, save_loc=str(hpc.home / "runs" / train))
+    hpc.start_job(rid, 1)
+    hpc.clock.advance(5)
+    rng = ("2020-01-01T00:00:00", "2020-01-03T00:00:00")
+    hpc.rollout_progress(rid, 1, 0, 3, None, steps=40, init_range=rng, checkpoint=ckpt)
+    hpc.train_epoch(train, 1, epoch=2, batches=1)  # a later save of the same file isn't the one it loaded
+    files = hpc.rollout_forecast(rid, 1, "2020-01-01T00:00:00", 1, 3, init_range=rng, checkpoint=ckpt)
+    assert len(files) == 3 and all(f.exists() for f in files)
+    s = await snap_of(svc, rid)
+    assert s.state == "running" and s.detail.startswith("Running · 1 of 3 inits written")
+    r = s.rollout
+    assert (r.inits_done, r.inits_total, r.last_init, r.steps_per_init) == (1, 3, "2020-01-01T00:00:00", 40)
+    assert (r.first_init, r.last_init_planned) == rng
+    assert r.checkpoint == ckpt and r.checkpoint_epoch == 1 and r.at is not None
+    assert "steps written" in (await svc.get_logs(rid)).text
+    for i, init in ((2, "2020-01-02T00:00:00"), (3, "2020-01-03T00:00:00")):
+        hpc.rollout_forecast(rid, 1, init, i, 3, init_range=rng, checkpoint=ckpt)
+    hpc.finish_job(rid, 1, 0)
+    s = await snap_of(svc, rid)
+    assert s.state == "completed" and s.detail == "Completed · 3 of 3 inits written"
+    assert s.rollout.inits_done == 3 and s.rollout.last_init == "2020-01-03T00:00:00"
+    assert (await svc.get_run(train, max_age_s=None)).rollout is None
 
 
 async def test_unknown_when_nothing_started_and_gone(svc, hpc):

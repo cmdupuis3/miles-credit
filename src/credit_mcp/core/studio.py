@@ -39,9 +39,11 @@ if TYPE_CHECKING:
 
 APPROVAL_TTL_S = 3600.0
 GUI_OPEN_S = 75.0  # a visible focus report this recent means the studio is open in a browser
-SHOW_TABS = ("monitor", "config", "launch", "results", "files")
+SHOW_TABS = ("setup", "training", "testing", "inference", "files")
+# The tabs before the lifecycle tabs, still accepted from older clients and mapped to the new ones.
+OLD_TABS = {"monitor": "training", "config": "setup", "launch": "training", "results": "inference"}
 SEEN_KEY = "activity.seen"
-GUIDE_TARGET = re.compile(r"^(experiment|tab:(monitor|config|launch|results|files)|field:[A-Za-z0-9_.\\\[\]-]{1,200}"
+GUIDE_TARGET = re.compile(r"^(experiment|tab:(" + "|".join(SHOW_TABS) + r")|field:[A-Za-z0-9_.\\\[\]-]{1,200}"
                           r"|approval:appr-[0-9a-f]{6,32}|button:connect:[A-Za-z0-9_.-]{1,64})$")  # fmt: skip
 # What each approvable action may be asked with. Never `confirm_gpu_hours`: only the person types that, in the studio.
 APPROVAL_ARGS = {
@@ -195,6 +197,7 @@ class StudioState:
                              note: str = "") -> dict[str, Any]:
         if not run_id and not save_loc:
             raise ServiceError("bad_request", "Say what to show: a run_id or a save_loc.")
+        tab = OLD_TABS.get(tab, tab) if tab is not None else None
         if tab is not None and tab not in SHOW_TABS:
             raise ServiceError("bad_request", f"tab must be one of {', '.join(SHOW_TABS)}")
         host = None
@@ -219,6 +222,8 @@ class StudioState:
 
     def _guide_step(self, s: GuideStepIn) -> GuideStep:
         t = s.target.strip()
+        if t.startswith("tab:") and t[4:] in OLD_TABS:
+            t = "tab:" + OLD_TABS[t[4:]]
         if t not in GUIDE_FIXED_TARGETS and not GUIDE_TARGET.match(t):
             raise ServiceError("bad_request", f"Unknown guide target {t!r}.",
                                fix="Use one of the targets listed in guide_user's description.")  # fmt: skip

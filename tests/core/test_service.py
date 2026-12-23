@@ -258,6 +258,7 @@ async def test_diagnose(svc, hpc):
     d = await svc.diagnose_run(rid)
     wheres = [f.where for f in d.findings]
     assert "GPU memory" in wheres and "chain" in wheres
+    assert next(f for f in d.findings if f.where == "GPU memory").config_key == "trainer.train_batch_size"
     assert d.traceback_tail.startswith("Traceback") and d.summary.startswith("failed")
     assert f"resume_run({rid})" in d.suggested_next
 

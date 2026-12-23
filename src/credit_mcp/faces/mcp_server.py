@@ -262,6 +262,17 @@ def run_summary(r: RunSnapshot) -> str:
         if p.lr is not None:
             bits.append(f"lr {_num(p.lr)}")
         parts.append("Progress: " + ", ".join(bits) + ".")
+    if r.rollout and r.rollout.inits_done is not None:
+        ro = r.rollout
+        text = f"Rollout: {ro.inits_done}" + (f" of {ro.inits_total}" if ro.inits_total else "") + " inits written"
+        if ro.last_init:
+            text += f" (last {ro.last_init})"
+        if ro.steps_per_init:
+            text += f", {ro.steps_per_init} steps each"
+        if ro.checkpoint:
+            text += f", from {ro.checkpoint}" + (f" (epoch {ro.checkpoint_epoch})" if ro.checkpoint_epoch is not None
+                                                 else "")  # fmt: skip
+        parts.append(text + ".")
     if r.latest_epoch:
         cols = {k: v for k, v in r.latest_epoch.items() if k in ("epoch", "train_loss", "valid_loss")}
         if cols:
@@ -707,7 +718,7 @@ class SubscriptionBridge:
             bases.append(f"credit://runs/{rid}/metrics")
         if ev.type in _LOG_EVENTS:
             bases.append(f"credit://runs/{rid}/logs")
-        if ev.type in ("checkpoint.saved", "output.written"):
+        if ev.type in ("checkpoint.saved", "output.written", "rollout.progress"):
             bases.append(f"credit://runs/{rid}/outputs")
         for base in bases:
             await self._publish_updated(base, tg)
@@ -1405,7 +1416,7 @@ def build_server(service: "Service", *, bus: SubscriptionBus | None = None) -> M
     @tool("show_in_studio", "Point the user to something in CREDIT Studio", WRITES,
           "Show a banner in CREDIT Studio's GUI pointing the user to a run or experiment, with your short note "
           "(\"the validation loss jumps at epoch 34\"). The user decides whether to open it; it never navigates by "
-          "itself and changes nothing on HPC. `tab`: monitor, config, launch, results or files. The result says "
+          "itself and changes nothing on HPC. `tab`: setup, training, testing, inference or files. The result says "
           "whether a browser tab was showing the studio to see it.")
     async def show_in_studio(run_id: str | None = None, save_loc: str | None = None, tab: str | None = None,
                              note: str = "") -> Annotated[CallToolResult, out.ShowOut]:  # fmt: skip
@@ -1421,11 +1432,13 @@ def build_server(service: "Service", *, bus: SubscriptionBus | None = None) -> M
     @tool("guide_user", "Guide the user through CREDIT Studio", WRITES,
           "Highlight things in CREDIT Studio's GUI for the user to click, in order: a stack whose top gets a gently "
           "pulsing halo and your note. When the user clicks it, it pops and the next one lights up; they can also "
-          "skip a step or stop. Use it to walk them to something (open the experiment, the Config tab, a field, Save). "
+          "skip a step or stop. Use it to walk them to something (open the experiment, the Setup tab, a field, Save). "
           "Steps on an experiment page take its save_loc or run_id. `mode`: replace (default) starts over, push puts "
           "these steps on top of the current ones; no steps clears the guide. Their clicks show up in "
           f"get_studio_context. At most {GUIDE_MAX_STEPS} steps. Nothing here acts on HPC: they still click Save or "
-          "Submit themselves, and those keep their own confirmations. Targets: " + _targets + ".")
+          "Submit themselves, and those keep their own confirmations. Launching starts at button:launch (a stage's "
+          "Start training / Resume / Roll out button), which opens a dialog holding panel:plan and button:submit, so "
+          "guide to button:launch before those. Targets: " + _targets + ".")
     async def guide_user(steps: list[GuideStepIn], mode: Literal["replace", "push"] = "replace"
                          ) -> Annotated[CallToolResult, out.GuideOut]:  # fmt: skip
         g = await service.set_guide(steps, mode=mode)

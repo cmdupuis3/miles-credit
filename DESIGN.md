@@ -284,7 +284,8 @@ GPFS. Cursors are per-file byte offsets, kept opaque to clients.
 | `train.epoch` {epoch, losses, metrics, duration_s} | process | per epoch |
 | `checkpoint.saved` {path, epoch, kind} | process | after the write completes |
 | `train.stopped` {reason: completed \| early_stop \| nan \| epochs_per_job} | process | once |
-| `rollout.forecast`, `rollout.step`, `output.written` / `output.failed` | process | per init / throttled / per file |
+| `rollout.progress` {inits_done, inits_total, init, init_range, steps_per_init, checkpoint, checkpoint_epoch} | process | after each forecast, at most every `progress_every_s` (always the first and last) |
+| `rollout.forecast`, `rollout.step`, `output.written` / `output.failed` (reserved) | process | per init / throttled / per file |
 | `preprocess.progress`, `scaler.written` | process | throttled / per file |
 | `log` (≥ WARNING), `error` {exc_type, message, traceback_tail} | process | as emitted |
 | `alive` | process (background thread) | every 60 s |
@@ -503,7 +504,8 @@ original outline.
 
 **Shape** (from the CREDIT Studio mock-up):
 - an experiment rail
-- per-experiment tabs: Monitor, Config, Launch, Results, Files
+- per-experiment tabs: Monitor, Config, Launch, Results, Files. Since 2026-12 these are the lifecycle tabs Setup,
+  Training, Testing, Inference and Files, and launching is each stage's action (see the GUI design)
 - a lifecycle strip running Configure → … → Evaluate
 - the CLI command shown for every action
 

@@ -177,6 +177,17 @@ jobs and scheduler states, and adds:
   (`valid_loss`, else the first `valid_*loss*` column with a number), oldest first, for sparklines. It ends at
   `latest_epoch`, so a `train.epoch` row the CSV hasn't caught up with is in it. A value is null where the row has
   no number, and NaN stays NaN. It's null for runs that aren't `train` and runs with no validation loss yet.
+- **`RunSnapshot.rollout`** is `RolloutProgress {inits_done, inits_total, last_init, first_init, last_init_planned,
+  steps_per_init, checkpoint, checkpoint_epoch, at}`, from the run's latest `rollout.progress` event (protocol
+  reference, "rollout.progress"): `last_init` is its `init` (the last forecast written), `first_init` and
+  `last_init_planned` its `init_range`, `at` its time. When the event has no `checkpoint_epoch`, it's the epoch of the
+  newest `checkpoint.saved` of that path by any run on the host at or before the rollout's `process.started`. It's
+  null for `train` and `preprocess` runs and for rollouts that haven't reported (older CREDIT). A rollout's `detail`
+  says "Running · 12 of 30 inits written" (and "Completed · 30 of 30 inits written"), and MCP tool results say the
+  same in their text.
+- **`Finding.config_key`** is the dotted config key a `diagnose_run` finding's fix changes, when it points at one
+  (CUDA OOM: `trainer.train_batch_size`; walltime: `trainer.num_epoch`; DataLoader hang or killed worker:
+  `trainer.thread_workers`; checkpoint not found: `trainer.load_weights`), else null.
 - **Re-deriving old snapshots.** A stored snapshot of a finished run that lacks a `RunSnapshot` field (stored by an
   older version) is derived again from the cache by `list_runs` and stored, instead of served as it is. A finished
   run isn't synced again, so otherwise it would never get the new field.
@@ -193,13 +204,15 @@ The bus, SSE (`GET /events`) and MCP subscriptions carry local events:
 ```
 
 - **`seq`** is a laptop-local monotonic integer, stored in the cache. It is the SSE `id` and the MCP event cursor.
-- **Remote events** are passed through with their `type` (protocol reference, "Event types").
+- **Remote events** are passed through with their `type` (protocol reference, "Event types"): `train.progress`
+  for training, `rollout.progress {inits_done, inits_total, init, init_range, steps_per_init, checkpoint,
+  checkpoint_epoch}` for a rollout, and so on. A client that filters `GET /events?types=` names the ones it wants.
 - **Synthetic types** core adds:
 
   | type | data |
   |---|---|
   | `run.added` | `{}` |
-  | `run.updated` | `{state, health, as_of, detail}`, when a snapshot's state, health, progress or latest epoch changes |
+  | `run.updated` | `{state, health, as_of, detail}`, when a snapshot's state, health, progress, latest epoch or rollout progress changes |
   | `sync.completed` | `{host, as_of, runs}` |
   | `connection.changed` | `{host, status}`; status is `connected \| reconnecting \| needs_login \| unreachable \| closed \| local` |
   | `log.appended` | `{job_key, text, path, start, offset}` (see "Log offsets") |
@@ -446,7 +459,9 @@ CREDIT Studio and the agents learn about each other through the studio.
 event `{run_id, save_loc, tab, note}`:
 
 - The note is whitespace-collapsed and at most 500 characters.
-- The `tab` is one of `monitor`, `config`, `launch`, `results` or `files`.
+- The `tab` is one of `setup`, `training`, `testing`, `inference` or `files`. The tabs before these are still
+  accepted and mapped (`monitor` and `launch` → `training`, `config` → `setup`, `results` → `inference`); the event
+  carries the new name.
 - A `run_id` must be known (`unknown_run`).
 - The reply is `{shown, gui_open, studio_url}`. With no studio running, a non-studio process gets `needs_studio`.
 
@@ -458,9 +473,13 @@ Claude can set a stack of GUI elements for the user to click.
   run_id}` with the top (next to click) first. CREDIT Studio holds it in memory; other processes use its HTTP API.
   Every change emits `studio.guide` with the whole state.
 - **Targets.** A target is either in `GUIDE_FIXED_TARGETS` (models.py) or matches `experiment`,
-  `tab:<monitor|config|launch|results|files>`, `field:<dotted.path>`, `approval:appr-<hex>` or
+  `tab:<setup|training|testing|inference|files>`, `field:<dotted.path>`, `approval:appr-<hex>` or
   `button:connect:<host>` (`GUIDE_PATTERNS`). Anything else is `bad_request`. The GUI marks each element with
   `data-guide="<target>"`.
+  - `tab:monitor`, `tab:config`, `tab:launch` and `tab:results` are mapped to the new tabs as for "Pointing the user
+    at something", and the step carries the new name.
+  - `button:launch` is a stage's action button (Start training, Resume, Roll out, …). It opens the launch dialog,
+    which holds `panel:plan` and `button:submit`, so a guide to those starts with `button:launch`.
   - An `experiment` step needs a `save_loc` or a `run_id`.
   - A `run_id` must be known (`unknown_run`), and it fills in `save_loc`.
   - Notes are whitespace-collapsed and at most 200 characters. A guide holds at most `GUIDE_MAX_STEPS` (12) steps.

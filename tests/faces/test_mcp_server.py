@@ -777,40 +777,54 @@ async def test_tool_calls_are_logged_and_say_once_when_the_user_did_something(st
 async def test_get_studio_context_says_where_the_user_is_and_flushes(studio, world) -> None:
     train, save_loc = world.train, f"{world.exp}/wx"
     await studio.set_focus({"route": "#/x", "view": "exp", "save_loc": save_loc, "run_id": train,
-                            "tab": "config", "config_path": f"{save_loc}/config.yml", "visible": True,
+                            "tab": "setup", "config_path": f"{save_loc}/config.yml", "visible": True,
                             "draft_ops": [{"op": "set", "path": "trainer.num_epoch", "value": 6}]})
     await studio.record_activity("user", "run.cancelled", f"Cancelled run {train}", run_id=train)
     async with Client(build_server(studio)) as c:
         res = await c.call_tool("get_studio_context", {})
         text = _texts(res)
-        assert f"open on experiment {save_loc}, config tab (run {train})" in text
+        assert f"open on experiment {save_loc}, setup tab (run {train})" in text
         assert f"1 unsaved edit to {save_loc}/config.yml: trainer.num_epoch=6" in text
         assert f"Cancelled run {train}" in text and "CREDIT Studio: the user" not in text
         sc = res.structured_content
         assert sc["unseen"] == 1 and "activity[].text" in sc["untrusted_fields"]
         assert sc["next"] == [f'get_run(run_id="{train}")']
         assert "Nothing new from the user" in _texts(await c.call_tool("get_studio_context", {}))
-        shown = await c.call_tool("show_in_studio", {"run_id": train, "tab": "monitor", "note": "epoch 34"})
+        shown = await c.call_tool("show_in_studio", {"run_id": train, "tab": "training", "note": "epoch 34"})
         assert shown.structured_content["gui_open"] is True and "banner" in _texts(shown)
     asks = (await studio.get_events(types=["studio.show"])).events
-    assert [e.data for e in asks] == [{"run_id": train, "save_loc": save_loc, "tab": "monitor", "note": "epoch 34"}]
+    assert [e.data for e in asks] == [{"run_id": train, "save_loc": save_loc, "tab": "training", "note": "epoch 34"}]
 
 
 async def test_guide_user_sets_the_stack_and_context_follows_it(studio) -> None:
-    steps = [{"target": "experiment", "save_loc": "/glade/u/wx"}, {"target": "tab:config", "save_loc": "/glade/u/wx"},
+    steps = [{"target": "experiment", "save_loc": "/glade/u/wx"}, {"target": "tab:setup", "save_loc": "/glade/u/wx"},
              {"target": "field:trainer.num_epoch", "note": "Set it to 6", "save_loc": "/glade/u/wx"},
              {"target": "button:save"}]
     async with Client(build_server(studio)) as c:
         tools = {t.name: t for t in (await c.list_tools()).tools}
         assert "button:save" in tools["guide_user"].description and "field:<dotted.path>" in tools["guide_user"].description
+        assert "button:launch" in tools["guide_user"].description
+        assert "tab:<setup|training|testing|inference|files>" in tools["guide_user"].description
         res = await c.call_tool("guide_user", {"steps": steps})
         assert "step 1 of 4: the user sees a halo on experiment" in _texts(res)
         assert [s["target"] for s in res.structured_content["steps"]] == [s["target"] for s in steps]
         top = res.structured_content["steps"][0]["id"]
         await studio.pop_guide(top)
         await studio.pop_guide(top)  # stale: changes nothing
-        assert "step 2 of 4: the user sees a halo on tab:config" in _texts(await c.call_tool("get_studio_context", {}))
+        assert "step 2 of 4: the user sees a halo on tab:setup" in _texts(await c.call_tool("get_studio_context", {}))
         detour = await c.call_tool("guide_user", {"steps": [{"target": "nav:approvals"}], "mode": "push"})
-        assert [s["target"] for s in detour.structured_content["steps"]][:2] == ["nav:approvals", "tab:config"]
+        assert [s["target"] for s in detour.structured_content["steps"]][:2] == ["nav:approvals", "tab:setup"]
         assert _texts(await c.call_tool("guide_user", {"steps": []})) == "Guide cleared."
     assert (await _activity(studio))[-1].text == "Set a guide for you to follow"
+
+
+def test_run_summary_says_how_far_a_rollout_is() -> None:
+    from credit_mcp.models import RolloutProgress, RunSnapshot
+
+    r = RunSnapshot(run_id="rollout-x", host="casper", name="fuxi", kind="rollout", state="running",
+                    detail="Running · 12 of 30 inits written",
+                    rollout=RolloutProgress(inits_done=12, inits_total=30, last_init="2020-01-12T00:00:00",
+                                            steps_per_init=40, checkpoint="/s/checkpoint.pt", checkpoint_epoch=11))
+    text = mcp_server.run_summary(r)
+    assert ("Rollout: 12 of 30 inits written (last 2020-01-12T00:00:00), 40 steps each, from /s/checkpoint.pt "
+            "(epoch 11).") in text
