@@ -1,0 +1,41 @@
+/* The Monitor / Training tab (DESIGN §5.5): three cards, the job chain as a segmented bar, the fitted loss chart's
+   legend, the log's short and tall heights, and the freshness warning at the top. */
+
+/* A banner that is one sentence and one button. */
+.banner .bx.mon-oneline{flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px}
+
+/* Three cards. */
+.kpis.mon-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media (max-width:860px){ .kpis.mon-kpis{grid-template-columns:minmax(0,1fr)} }
+.bar.mon-thin{height:3px;margin-top:2px}
+.bar.mon-thin i{background:var(--s1);opacity:.7}
+
+/* The job chain: one segment per job. Its state is also in words beside it (.d) and in each segment's tooltip. */
+.mon-chain{display:flex;gap:2px;list-style:none;margin:6px 0 0;padding:0;height:10px}
+.mon-seg{flex:1 1 0;min-width:4px;border-radius:2px;background:var(--sunk);border:1px solid var(--line-2)}
+.mon-seg.done{background:var(--ok);border-color:var(--ok)}
+.mon-seg.run{background:var(--accent);border-color:var(--accent)}
+.mon-seg.queue{background:var(--warn-soft);border-color:var(--warn)}
+.mon-seg.held{background:transparent;border-style:dashed}
+.mon-seg.fail{background:var(--err);border-color:var(--err)}
+.mon-seg.cancel,.mon-seg.gone{background:repeating-linear-gradient(135deg,var(--sunk) 0 3px,var(--line-2) 3px 5px)}
+.mon-seg.cur{outline:2px solid var(--fg);outline-offset:1px}
+@media (prefers-reduced-motion:no-preference){
+  .mon-seg.run{animation:mon-pulse 1.6s ease-in-out infinite}
+}
+@keyframes mon-pulse{50%{opacity:.55}}
+
+/* The legend carries where the data comes from in its tooltip. */
+.legend.mon-legend{margin-top:6px;cursor:help;width:max-content;max-width:100%}
+
+/* Job tiles (preprocess and rollout runs). */
+.chain.mon-tiles{list-style:none;margin:0;padding:0}
+
+/* The log: about 12 lines until expanded. */
+.logbox.mon-log-short{max-height:calc(12 * 1.6em + 20px)}
+.logbox.mon-log-tall{max-height:75vh}
+.mon-logpath{margin:6px 0 0}
+
+/* Freshness, at the top and only when degraded. */
+.fresh.mon-fresh{background:var(--warn-soft);border:1px solid color-mix(in srgb,var(--warn) 35%,transparent);
+  border-radius:8px;padding:6px 10px;color:var(--fg)}

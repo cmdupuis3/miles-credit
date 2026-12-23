@@ -7,6 +7,7 @@ import { api } from '../api/client';
 import type { ActivityEntry, ActivityPage } from '../api/types.gen';
 import { ErrorNote, Spinner } from '../components/ui';
 import { clockTime, dateTime } from '../lib/format';
+import { defaultTab } from '../lib/experiments';
 import { href } from '../lib/router';
 import { experiments } from '../state/store';
 
@@ -26,7 +27,7 @@ function Entry({ e }: { e: ActivityEntry }) {
       <time class="num small muted" dateTime={e.at} title={dateTime(e.at)}>{clockTime(e.at, false)}</time>
       <span class={`who ${e.actor}`}>{e.actor === 'user' ? 'You' : 'Claude'}</span>
       <span class="act-text">{e.text}{e.count > 1 ? <span class="faint"> ×{e.count}</span> : null}</span>
-      {x ? <a class="small" href={href({ view: 'exp', key: x.key, tab: 'monitor' })}>{x.name}</a> : null}
+      {x ? <a class="small" href={href({ view: 'exp', key: x.key, tab: defaultTab(x) })}>{x.name}</a> : null}
     </li>
   );
 }

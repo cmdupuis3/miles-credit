@@ -1,15 +1,17 @@
-// Launch (DESIGN §5.7). The plan comes from HPC: each change (debounced) asks the `plan` verb, which returns the exact
-// scripts, chain and GPU-hours `submit` will use and writes nothing. The browser never builds scripts itself, and
-// Submit always goes through a confirmation.
+// The launch dialog (DESIGN §5.7). Launching is an action of a lifecycle stage, not a tab: Training → Start training or
+// Resume, Inference → Roll out, Setup → Preprocess, and the header's Launch… (state/launch.ts). The plan comes from HPC:
+// each change (debounced) asks the `plan` verb, which returns the exact scripts, chain and GPU-hours `submit` will use
+// and writes nothing. The browser never builds scripts itself, and Submit always goes through a confirmation.
 
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, ApiError } from '../api/client';
 import type { Plan, RunKind, RunSnapshot } from '../api/types.gen';
 import { PlanView } from '../components/PlanView';
 import { SubmitConfirm } from '../components/SubmitConfirm';
-import { ErrorNote, Spinner, toast } from '../components/ui';
+import { Dialog, ErrorNote, Spinner, toast } from '../components/ui';
 import type { Experiment } from '../lib/experiments';
 import { navigate } from '../lib/router';
+import type { LaunchRequest } from '../state/launch';
 import { hosts, loadRuns, putRun } from '../state/store';
 
 interface Form {
@@ -35,14 +37,27 @@ const FIELDS: { key: keyof Form; label: string; flag: string; placeholder?: stri
   { key: 'jobs', label: 'Parallel jobs', flag: '--jobs', placeholder: '1', kinds: ['rollout'] },
 ];
 
-function initial(run: RunSnapshot): Form {
-  const t = run.target ?? {};
+const KIND_LABEL: Record<RunKind, string> = {
+  train: 'Train', preprocess: 'Preprocess', rollout: 'Roll out', realtime: 'Realtime',
+};
+
+/** Which run a launch of `kind` starts from: its target fills the resources, its config is what runs. */
+function baseRun(x: Experiment, kind: RunKind): RunSnapshot {
+  if (kind === 'train' || kind === 'rollout') return x.train ?? x.focus;
+  return x.focus;
+}
+
+function canResumeRun(r: RunSnapshot): boolean {
+  return r.kind === 'train' && ['stopped', 'failed', 'cancelled'].includes(r.state);
+}
+
+function initial(r: RunSnapshot, req: LaunchRequest): Form {
+  const t = r.target ?? {};
   const s = (k: string) => (t[k] === null || t[k] === undefined ? '' : String(t[k]));
-  const stopped = run.kind === 'train' && ['stopped', 'failed', 'cancelled'].includes(run.state);
   return {
-    host: run.host, kind: stopped || run.kind !== 'train' ? run.kind : run.state === 'completed' ? 'rollout' : 'train',
-    resume: stopped, gpus: s('gpus'), nodes: s('nodes'), walltime: s('walltime'), account: s('account'),
-    queue: s('queue'), chain: run.kind === 'train' ? String(run.jobs.length || '') : '', jobs: '',
+    host: r.host, kind: req.kind, resume: req.kind === 'train' && (req.resume ?? canResumeRun(r)),
+    gpus: s('gpus'), nodes: s('nodes'), walltime: s('walltime'), account: s('account'), queue: s('queue'),
+    chain: req.kind === 'train' && r.kind === 'train' ? String(r.jobs.length || '') : '', jobs: '',
   };
 }
 
@@ -53,16 +68,19 @@ function fieldOf(e: unknown): keyof Form | null {
   return typeof k === 'string' && FIELDS.some((f) => f.key === k) ? (k as keyof Form) : null;
 }
 
-export function Launch({ x, run }: { x: Experiment; run: RunSnapshot }) {
-  const [form, setForm] = useState<Form>(() => initial(run));
+export function LaunchDialog({ x, req, onClose }: { x: Experiment; req: LaunchRequest; onClose: () => void }) {
+  const base = baseRun(x, req.kind);
+  const [form, setForm] = useState<Form>(() => initial(base, req));
   const [plan, setPlan] = useState<Plan | null>(null);
   const [planning, setPlanning] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [confirm, setConfirm] = useState(false);
   const seq = useRef(0);
+  const run = baseRun(x, form.kind);
   const host = hosts.value.find((h) => h.host === form.host);
   const cluster = host?.hello?.system ?? String(run.target?.cluster ?? form.host);
-  const canResume = form.kind === 'train' && run.kind === 'train' && run.state !== 'running' && run.state !== 'queued';
+  const canResume = form.kind === 'train' && canResumeRun(run);
+  const config = run.config ?? x.config;
 
   const set = (k: keyof Form, v: string | boolean) => {
     setForm((f) => ({ ...f, [k]: v }));
@@ -70,6 +88,7 @@ export function Launch({ x, run }: { x: Experiment; run: RunSnapshot }) {
   };
 
   useEffect(() => {
+    if (!config) return;
     const my = ++seq.current;
     const t = setTimeout(async () => {
       setPlanning(true);
@@ -83,9 +102,7 @@ export function Launch({ x, run }: { x: Experiment; run: RunSnapshot }) {
       try {
         const p = form.resume && canResume
           ? await api.resume(run.run_id, { options })
-          : await api.plan({ kind: form.kind, config: (run.config ?? x.config)!, scheduler: 'pbs', cluster,
-            options: { ...options, ...(form.kind === 'train' && form.resume ? { reload: true } : {}) },
-            host: form.host });
+          : await api.plan({ kind: form.kind, config, scheduler: 'pbs', cluster, options, host: form.host });
         if (my !== seq.current) return;
         setPlan(p);
         setError(null);
@@ -100,92 +117,89 @@ export function Launch({ x, run }: { x: Experiment; run: RunSnapshot }) {
   }, [JSON.stringify(form)]);
 
   const errField = fieldOf(error);
-  const config = run.config ?? x.config;
-  if (!config) return <div class="empty">No config recorded for this experiment.</div>;
+  const usable = hosts.value.filter((h) => h.state !== 'unreachable');
+  const title = form.resume && canResume ? `Resume ${x.name}` : `${KIND_LABEL[form.kind]} · ${x.name}`;
 
   return (
-    <div class="grid-even">
-      <div class="col" style={{ gap: '14px' }}>
-        <div class="panel col">
-          <h2>Where</h2>
-          <div class="targets">
-            <button type="button" class="target" disabled title="Login nodes are shared: training goes to the queue">
-              <b>This machine</b><span>login nodes are shared</span>
-            </button>
-            {hosts.value.map((h) => (
-              <button type="button" class="target" key={h.host} aria-pressed={form.host === h.host}
-                disabled={h.state === 'unreachable'} onClick={() => set('host', h.host)}>
-                <b>{h.host}</b>
-                <span>{h.state === 'connected' ? h.hello?.system ?? 'connected' : h.state.replace('_', ' ')}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-        <div class="panel col">
-          <h2>What</h2>
-          <div class="seg" role="group" aria-label="Kind">
-            {(['train', 'preprocess', 'rollout', 'realtime'] as RunKind[]).map((k) => (
-              <button type="button" key={k} aria-pressed={form.kind === k} disabled={k === 'realtime'}
-                title={k === 'realtime' ? 'Realtime needs an init time and steps: use the CLI for now' : undefined}
-                onClick={() => set('kind', k)}>{k}</button>
-            ))}
-          </div>
-          {form.kind === 'train' ? (
-            <label class="toggle">
-              <input type="checkbox" checked={form.resume} disabled={!canResume}
-                onChange={(e) => set('resume', (e.currentTarget as HTMLInputElement).checked)} />
-              Resume from the last checkpoint <code class="faint">--reload</code>
-              {form.resume && canResume ? <span class="small muted"> · continues <code>{run.run_id}</code></span> : null}
-            </label>
+    <Dialog wide title={title} onClose={onClose}
+      footer={
+        <>
+          <button type="button" class="btn" onClick={onClose}>Close</button>
+          {!confirm ? (
+            <button type="button" class="btn primary" data-guide="button:submit" disabled={!plan || planning}
+              onClick={() => setConfirm(true)}>Submit…</button>
           ) : null}
-          {form.kind === 'rollout' ? (
-            <p class="small muted">Rollout repeats the same work in each of <code>--jobs N</code> jobs (a known CREDIT
-              limit), so pick N yourself.</p>
-          ) : null}
-          <p class="small">Config <code>{config}</code></p>
-        </div>
-        <div class="panel col">
-          <h2>Resources</h2>
-          <div class="fgroup">
-            {FIELDS.filter((f) => !f.kinds || f.kinds.includes(form.kind)).map((f) => (
-              <div class={`field${errField === f.key ? ' has-e' : ''}`} key={f.key}>
-                <label for={`l-${f.key}`}>{f.label} <span class="k">{f.flag}</span></label>
-                <input id={`l-${f.key}`} type="text" value={String(form[f.key])} placeholder={f.placeholder}
-                  spellcheck={false} onInput={(e) => set(f.key, (e.currentTarget as HTMLInputElement).value)} />
-                {errField === f.key && error instanceof ApiError ? <span class="fmsg e">{error.message}</span> : null}
+        </>
+      }>
+      {!config ? <div class="empty">No config recorded for this experiment.</div> : (
+        <div class="launch">
+          <div class="col" style={{ gap: '12px' }}>
+            <div class="seg" role="group" aria-label="What to run">
+              {(['train', 'preprocess', 'rollout', 'realtime'] as RunKind[]).map((k) => (
+                <button type="button" key={k} aria-pressed={form.kind === k} disabled={k === 'realtime'}
+                  title={k === 'realtime' ? 'Realtime needs an init time and steps: use the CLI for now' : undefined}
+                  onClick={() => set('kind', k)}>{KIND_LABEL[k]}</button>
+              ))}
+            </div>
+            {form.kind === 'train' && canResume ? (
+              <label class="toggle">
+                <input type="checkbox" checked={form.resume}
+                  onChange={(e) => set('resume', (e.currentTarget as HTMLInputElement).checked)} />
+                Continue from the last checkpoint
+                {run.last_checkpoint?.epoch !== null && run.last_checkpoint?.epoch !== undefined
+                  ? ` (after epoch ${run.last_checkpoint.epoch + 1})` : ''}
+              </label>
+            ) : null}
+            {form.kind === 'train' && !canResume && x.train && ['running', 'queued'].includes(x.train.state) ? (
+              <p class="fmsg w"><span class="t">A training run is already {x.train.state} in this experiment; this
+                starts another one into the same <code>save_loc</code>.</span></p>
+            ) : null}
+            {form.kind === 'rollout' ? (
+              <p class="small muted">Each of <code>--jobs N</code> jobs repeats the same work (a known CREDIT limit),
+                so pick N yourself.</p>
+            ) : null}
+            {usable.length > 1 ? (
+              <div class="seg" role="group" aria-label="Where">
+                {usable.map((h) => (
+                  <button type="button" key={h.host} aria-pressed={form.host === h.host}
+                    disabled={h.state !== 'connected' && h.state !== 'local'} title={h.state.replace('_', ' ')}
+                    onClick={() => set('host', h.host)}>{h.host}</button>
+                ))}
               </div>
-            ))}
+            ) : null}
+            <div class="fgroup">
+              {FIELDS.filter((f) => !f.kinds || f.kinds.includes(form.kind)).map((f) => (
+                <div class={`field${errField === f.key ? ' has-e' : ''}`} key={f.key}>
+                  <label for={`l-${f.key}`}>{f.label} <span class="k">{f.flag}</span></label>
+                  <input id={`l-${f.key}`} type="text" value={String(form[f.key])} placeholder={f.placeholder}
+                    spellcheck={false} onInput={(e) => set(f.key, (e.currentTarget as HTMLInputElement).value)} />
+                  {errField === f.key && error instanceof ApiError ? <span class="fmsg e">{error.message}</span> : null}
+                </div>
+              ))}
+            </div>
+            <p class="small muted">Empty fields use the config's <code>pbs</code> block.</p>
           </div>
-          <p class="small muted">Empty fields use the config's <code>pbs</code> block. HPC checks every value with
-            the same rules <code>submit</code> applies.</p>
-        </div>
-      </div>
-      <div class="col" style={{ gap: '14px' }}>
-        <div class="panel col" data-guide="panel:plan">
-          <div class="panel-h" style={{ marginBottom: 0 }}>
-            <h2>Job plan</h2>
-            {planning ? <span class="row small muted"><Spinner /> planning on {form.host}…</span> :
-              plan ? <span class="src">from HPC · expires {new Date(plan.expires_at).toLocaleTimeString()}</span> : null}
-          </div>
-          {!errField ? <ErrorNote error={error} /> : null}
-          {plan ? <PlanView plan={plan} /> : !planning && !error ? <p class="muted small">No plan yet.</p> : null}
-          <div class="row">
-            {!confirm ? (
-              <button type="button" class="btn primary" data-guide="button:submit" disabled={!plan || planning}
-                onClick={() => setConfirm(true)}>
-                Submit…</button>
+          <div class="col" data-guide="panel:plan" style={{ gap: '10px' }}>
+            <div class="row" style={{ justifyContent: 'space-between' }}>
+              <h3 class="plan-h">Plan</h3>
+              {planning ? <span class="row small muted"><Spinner /> planning on {form.host}…</span> : null}
+            </div>
+            {!errField ? <ErrorNote error={error} /> : null}
+            {plan ? <PlanView plan={plan} /> : !planning && !error ? <p class="muted small">No plan yet.</p> : null}
+            {confirm && plan ? (
+              <SubmitConfirm plan={plan} onBack={() => setConfirm(false)} onSubmitted={(snap) => {
+                putRun(snap);
+                void loadRuns();
+                toast(`Submitted: ${snap.detail}`);
+                onClose();
+                navigate({ view: 'exp', key: x.key,
+                  tab: snap.kind === 'rollout' || snap.kind === 'realtime' ? 'inference'
+                    : snap.kind === 'preprocess' ? 'setup' : 'training' });
+              }} />
             ) : null}
           </div>
-          {confirm && plan ? (
-            <SubmitConfirm plan={plan} onBack={() => setConfirm(false)} onSubmitted={(snap) => {
-              putRun(snap);
-              void loadRuns();
-              toast(`Submitted: ${snap.detail}`);
-              navigate({ view: 'exp', key: x.key, tab: 'monitor' });
-            }} />
-          ) : null}
         </div>
-      </div>
-    </div>
+      )}
+    </Dialog>
   );
 }

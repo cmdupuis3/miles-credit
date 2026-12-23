@@ -128,7 +128,7 @@ export function CancelDialog({ run, onClose }: { run: RunSnapshot; onClose: () =
         </div>
       ) : null}
       <ErrorNote error={error} />
-      <Cli cmd={scope === 'all' ? run.cli_actions.cancel : run.cli_actions.cancel_pending} />
+      <Cli always cmd={scope === 'all' ? run.cli_actions.cancel : run.cli_actions.cancel_pending} />
     </Dialog>
   );
 }

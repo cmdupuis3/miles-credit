@@ -22,6 +22,7 @@ import {
 } from '../lib/yamlops';
 import { dumpSection, parseConfig } from '../lib/yamlparse';
 import { report } from '../state/report';
+import { fieldRequest } from '../state/configFocus';
 import { draftKey, drafts, dropDraft, opsOf, putDraft, type Draft } from '../state/drafts';
 import { now } from '../state/store';
 
@@ -240,6 +241,22 @@ function Editor({ d, readOnly, readOnlyWhy, asked }: {
   const yamlErr = editingYaml && sel ? yamlError(d, sec, d.yaml[sel]!) : null;
   const conflictErr = (e: unknown) => e instanceof ApiError && e.code === 'conflict';
 
+  // Another view asked for a field ("Edit train_batch_size"): open its section, then scroll to it and focus it.
+  const req = fieldRequest.value;
+  useEffect(() => {
+    if (!req) return;
+    const top = req.path.split('.')[0]!;
+    if (keys.includes(top)) setSel(top);
+    const t = setTimeout(() => {
+      fieldRequest.value = null;
+      const el = document.querySelector<HTMLElement>(`[data-guide="field:${CSS.escape(req.path)}"]`);
+      if (!el) return;
+      el.scrollIntoView({ block: 'center' });
+      el.querySelector<HTMLElement>('input, select, textarea')?.focus();
+    }, 60);
+    return () => clearTimeout(t);
+  }, [req]);
+
   // The diff, from the studio, shortly after each change.
   useEffect(() => {
     const my = ++seq.current;
@@ -393,7 +410,6 @@ function Editor({ d, readOnly, readOnlyWhy, asked }: {
           <>
             <div class="panel-h" style={{ marginBottom: 0 }}>
               <h2>Whole file</h2>
-              <span class="src">sha256 {d.base.sha256.slice(0, 12)}… · on {d.host}</span>
             </div>
             <YamlView lines={d.base.text.split('\n')} first={0} />
             <p class="small muted">Pick a section to edit it.</p>
@@ -521,7 +537,6 @@ function Editor({ d, readOnly, readOnlyWhy, asked }: {
                 you opened.</p>
             </>
           )}
-          <Cli cmd={`$EDITOR ${shq(d.path)}`} />
         </div>
 
         <div class="panel col">
@@ -608,7 +623,7 @@ export function Config({ x, run }: { x: Experiment; run: RunSnapshot }) {
   if (snapshot) {
     why = <><span class="lead">This is the copy of the config a run was submitted with.</span>
       <span class="detail">It lives in the run's records and isn't edited. Edit the experiment's own config, or
-        resume with a changed one from Launch.</span></>;
+        resume with a changed one (Launch…).</span></>;
   } else if (gen1) {
     why = (
       <>
@@ -627,7 +642,7 @@ export function Config({ x, run }: { x: Experiment; run: RunSnapshot }) {
             }
             setConverting(false);
           }}>{converting ? 'Converting…' : 'Convert…'}</button>
-          <Cli cmd={`credit convert -c ${shq(path)} -y`} />
+          <Cli always cmd={`credit convert -c ${shq(path)} -y`} />
         </div>
         <ErrorNote error={convertErr} />
       </>
@@ -643,5 +658,14 @@ export function Config({ x, run }: { x: Experiment; run: RunSnapshot }) {
     );
   }
   const asked = x.approvals.filter((a) => a.action === 'edit_config' && a.args.path === path);
-  return <Editor key={draftKey(host, path)} d={d} readOnly={snapshot || gen1} readOnlyWhy={why} asked={asked} />;
+  const liveTrain = x.train && ['running', 'queued'].includes(x.train.state) ? x.train : null;
+  return (
+    <>
+      {liveTrain && !snapshot && !gen1 ? (
+        <p class="small muted" style={{ margin: 0 }}>Training is {liveTrain.state}: edits apply to the next submit or
+          resume, not to the job that's {liveTrain.state === 'running' ? 'running' : 'waiting'}.</p>
+      ) : null}
+      <Editor key={draftKey(host, path)} d={d} readOnly={snapshot || gen1} readOnlyWhy={why} asked={asked} />
+    </>
+  );
 }

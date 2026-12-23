@@ -44,12 +44,12 @@ export function NewExperiment() {
         <div class="choice">
           <b>Guided setup</b>
           <span>Answer questions about data, variables, dates and compute; it writes the config.</span>
-          <Cli cmd="credit begin" />
+          <Cli always cmd="credit begin" />
         </div>
         <div class="choice">
           <b>Convert a gen1 config</b>
           <span>Turn an older config into a gen2 one.</span>
-          <Cli cmd="credit convert -c old.yml -o new.yml" />
+          <Cli always cmd="credit convert -c old.yml -o new.yml" />
         </div>
       </div>
       <div class="panel col">

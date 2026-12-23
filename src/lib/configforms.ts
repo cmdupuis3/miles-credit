@@ -151,7 +151,7 @@ export const FORMS: Record<string, SectionForm> = {
   },
   pbs: {
     title: 'Batch submission settings',
-    note: 'Defaults for the Launch tab. Its fields and CLI flags still override them.',
+    note: 'Defaults for launching. The launch dialog’s fields and CLI flags still override them.',
     groups: [{
       fields: [
         f('pbs.project', 'Account', 'text'),

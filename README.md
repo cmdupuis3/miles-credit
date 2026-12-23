@@ -65,7 +65,8 @@ src/
   lib/        pure logic, unit-tested: experiments and stages, metrics columns, formatting, routing, budgets
   state/      signals: the run list, hosts, approvals, the app-wide stream; per-run feeds; config drafts
   components/ top bar, rail, Connect dialog, plan view, shared bits
-  views/      All experiments, Experiment (Monitor, Config, Launch, Results, Files), Approvals, New experiment
+  views/      All experiments, Experiment (Setup, Training, Testing, Inference, Files; the Launch dialog), Approvals,
+              New experiment
   charts/     a uPlot wrapper themed from the CSS tokens
   styles/     base.css (the sketch's CSS, tokenized) and gui.css (what the GUI adds)
 dev/          fake_studio.py
@@ -93,21 +94,25 @@ Phase 0 and phase 1 of DESIGN §10, plus first cuts of phase 2 and 3 screens:
   Pydantic models, the fake host (gap 8), and the studio serving the GUI with a CSP (gap 9, in credit-mcp's
   `http_app.py`).
 - **Phase 1:**
-  - **Top bar:** host chips with Connect, sync status, and the approvals badge (also in the tab title).
+  - **Top bar:** host chips with Connect, sync status, Show commands (the CLI beside every action; off by default),
+    and the approvals badge (also in the tab title).
   - **Rail and All experiments:** runs grouped by `save_loc` in the browser (gap 1).
-  - **Lifecycle strip:** derived from the runs (gap 2). Each stage's tooltip says what it was judged from.
-  - **Monitor:** state banner with actions, health flags, cards, the loss/rmse/lr chart (best epoch, epochs not run
-    yet, table view), the per-variable table with live values, the job chain, the live log with grep, and the
-    freshness footer.
+  - **Lifecycle tabs:** Setup · Training · Testing · Inference · Files, each with its stages' status, derived from
+    the runs (gap 2). Each tab's tooltip says what its stages were judged from.
+  - **Monitor (Training, and the picked rollout on Inference):** a banner when something needs you, three cards
+    (epoch, validation loss with best, job with the chain as a segmented bar), the loss/rmse/lr chart (log y, best
+    epoch, table view), the per-variable table with live values, and the live log with grep.
   - **Files and Approvals:** Approvals includes the typed GPU-hour confirmation for plans over the per-plan budget.
 - **Started from phases 2 and 3:**
   - **Resume and Cancel** dialogs.
-  - **Launch:** the plan comes from HPC on every change, with the budget line and a confirmed Submit.
+  - **Launch dialog** (from each stage and the header's Launch…): the plan comes from HPC on every change, with the
+    budget line and a confirmed Submit.
   - **Config editing:** forms for the common keys, any section as YAML, the studio's diff before Save, a refused
     save when the file changed on HPC (with the edits re-applied to the new file), and the check 3 s after the last
     edit with findings under their fields. gen1 configs and run snapshots open read-only. The editor and its YAML
-    parser load the first time Config opens.
-  - **Results:** rollout outputs and the CLI, until `render` and `scores` exist.
+    parser load the first time Setup opens.
+  - **Testing:** validation by variable at the best epoch, until `render` and `scores` exist.
+  - **Inference:** rollouts with their progress (inits written) and checkpoint, and their forecasts.
   - **New experiment:** copy a template.
 - **The bridge to Claude (DESIGN §5.10):** the GUI tells the studio what it shows and logs what only it knows
   (views, unsaved edits, log searches, copied commands), so Claude's `get_studio_context` can catch up. Claude's
@@ -119,6 +124,6 @@ Phase 0 and phase 1 of DESIGN §10, plus first cuts of phase 2 and 3 screens:
   `data-guide="…"`. Add a fixed target to `GUIDE_FIXED_TARGETS` in credit-mcp's `models.py` and mark its element;
   `src/lib/guide.test.ts` fails if one is missing.
 
-**Not yet:** the six-step New experiment wizard, Results maps and scorecard, the MCP Apps dashboard built from the
+**Not yet:** the six-step New experiment wizard, Testing's maps and scorecard, the MCP Apps dashboard built from the
 Monitor components. API gaps found while building are listed in
 DESIGN §9; rows 12–17 are closed.

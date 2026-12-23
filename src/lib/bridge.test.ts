@@ -11,6 +11,7 @@ function run(p: Partial<RunSnapshot>): RunSnapshot {
     epochs_left: null, chain_left: null, jobs: [], progress: null, latest_epoch: null, epoch_tail: null, best: null,
     last_checkpoint: null, stop_reason: null, error: null, parent_run_id: null, as_of: '2026-11-04T12:00:00Z',
     stale: false, cli: null, cli_actions: { resume: null, cancel: null, cancel_pending: null, rollout: null },
+    rollout: null,
     ...p,
   };
 }
@@ -28,22 +29,22 @@ const [x] = joinExperiments([row({ key: '/s/exp', run_ids: ['train-1', 'roll-1']
 
 describe('the bridge', () => {
   it('words views and drafts for the activity log', () => {
-    expect(viewText({ view: 'exp', key: '/s/exp', tab: 'config' }, x!)).toBe('Opened exp · Config');
+    expect(viewText({ view: 'exp', key: '/s/exp', tab: 'setup' }, x!)).toBe('Opened exp · Setup');
     expect(viewText({ view: 'approvals' }, null)).toBe('Opened Approvals');
     expect(viewText({ view: 'home' }, null)).toBeNull();
     expect(draftText('/s/exp/config.yml', 1)).toBe('Editing /s/exp/config.yml: 1 unsaved change');
   });
 
-  it('sends the config and its edits only on Config, or when there are edits', () => {
+  it('sends the config and its edits only on Setup, or when there are edits', () => {
     const ops = [{ op: 'set' as const, path: 'trainer.num_epoch', value: 6 }];
-    const cfg = focusOf({ view: 'exp', key: '/s/exp', tab: 'config' }, '#/x', x!, 'train-1',
+    const cfg = focusOf({ view: 'exp', key: '/s/exp', tab: 'setup' }, '#/x', x!, 'train-1',
       { path: '/s/exp/config.yml', ops: [] }, true);
-    expect(cfg).toMatchObject({ view: 'exp', save_loc: '/s/exp', run_id: 'train-1', tab: 'config',
+    expect(cfg).toMatchObject({ view: 'exp', save_loc: '/s/exp', run_id: 'train-1', tab: 'setup',
       config_path: '/s/exp/config.yml', draft_ops: [] });
-    const mon = focusOf({ view: 'exp', key: '/s/exp', tab: 'monitor' }, '#/x', x!, 'train-1',
+    const mon = focusOf({ view: 'exp', key: '/s/exp', tab: 'training' }, '#/x', x!, 'train-1',
       { path: '/s/exp/config.yml', ops: [] }, true);
     expect(mon.config_path).toBeUndefined();
-    const edited = focusOf({ view: 'exp', key: '/s/exp', tab: 'monitor' }, '#/x', x!, 'train-1',
+    const edited = focusOf({ view: 'exp', key: '/s/exp', tab: 'training' }, '#/x', x!, 'train-1',
       { path: '/s/exp/config.yml', ops }, false);
     expect(edited.draft_ops).toEqual(ops);
     expect(edited.visible).toBe(false);
@@ -52,11 +53,14 @@ describe('the bridge', () => {
   });
 
   it('points banners at the experiment holding the run, and drops malformed ones', () => {
-    const n = showNote(7, '2026-11-05T10:00:00Z', { run_id: 'roll-1', tab: 'results', note: 'look' })!;
-    expect(n).toMatchObject({ seq: 7, runId: 'roll-1', tab: 'results', note: 'look' });
+    const n = showNote(7, '2026-11-05T10:00:00Z', { run_id: 'roll-1', tab: 'inference', note: 'look' })!;
+    expect(n).toMatchObject({ seq: 7, runId: 'roll-1', tab: 'inference', note: 'look' });
+    // Older tab names still land on the matching tab.
+    expect(showNote(11, '', { run_id: 'roll-1', tab: 'results' })?.tab).toBe('inference');
+    expect(showNote(12, '', { run_id: 'roll-1', tab: 'config' })?.tab).toBe('setup');
     expect(findExperiment([x!], n.runId, n.saveLoc)?.key).toBe('/s/exp');
     expect(showNote(8, '', { tab: 'monitor' })).toBeNull();
-    expect(showNote(9, '', { save_loc: '/s/exp', tab: 'dashboard' })?.tab).toBe('monitor');
+    expect(showNote(9, '', { save_loc: '/s/exp', tab: 'dashboard' })?.tab).toBe('training');
     const nope = showNote(10, '', { run_id: 'nope' })!;
     expect(findExperiment([x!], nope.runId, nope.saveLoc)).toBeNull();
   });

@@ -42,8 +42,17 @@ actions. Three jobs, in order of value:
 ## 2. Principles
 
 Carried over from the sketch:
-1. **Every action shows its CLI command,** with a copy button. The UI teaches the CLI, runs stay reproducible in
-   batch scripts, and support threads can keep saying "run this".
+1. **Every action can show its CLI command,** with a copy button, in exactly one place: its dialog or plan. A
+   **Show commands** toggle in the top bar puts the commands back beside every action and panel. The UI still teaches
+   the CLI, runs stay reproducible in batch scripts, and support threads can keep saying "run this". Commands that
+   are the only way to do something (setup steps, verbs the studio doesn't have yet) always show.
+   *(Changed 2026-12-23: showing every command everywhere put 8–9 commands on each Monitor; see
+   [`../GUI-DESIGN-REVIEW.md`](../GUI-DESIGN-REVIEW.md).)*
+
+**One rule for every screen: signal on the surface, provenance one click away.** State, what to do next, the curve
+and the numbers that move are on the surface. Exact paths, commands, job ids, scripts and data sources are behind a
+disclosure, a tooltip or a dialog. Setup and mechanics (the `remote.yaml` folders, how `afterok` works) live in the
+host dialog, the empty states and Files.
 2. **The files on HPC are the truth.** Every panel is a reader over the run directory, `save_loc` and the
    scheduler. The GUI stores nothing of its own beyond the local cache.
 3. **Common things as forms, everything else as YAML.** No schema is invented; config edits round-trip comments and
@@ -158,12 +167,13 @@ Screenshots of the sketch:
 
 - **Brand:** "CREDIT Studio".
 - **Host chips:** one per host, showing the connection state.
-  - `connected` (green, with session age) · `needs_login` (amber, **Connect** button) · `unreachable` (red, with the
-    reason and the last good sync time).
+  - `connected` (a green dot and the name; the session's age is in the host dialog) · `needs_login` (amber,
+    **Connect** button) · `unreachable` (red, with the reason and the last good sync time).
   - Replaces the sketch's single "derecho6 · login node" chip: the studio is local, and there may be several hosts.
 - **Approvals badge:** the count of pending approvals. It opens the Approvals view, and also shows in the tab title
   (`(2) CREDIT Studio`).
 - **Sync status:** "updated 12 s ago", or "offline since 09:41". Clicking it syncs now.
+- **Show commands:** the toggle from principle 1, kept in this browser.
 - **Assistant:** see §5.10.
 
 **Connect dialog** (exists today in the studio's placeholder page):
@@ -175,35 +185,54 @@ Screenshots of the sketch:
 ### 5.2 Experiment rail
 
 - **New experiment** (primary button).
-- **The list:** each experiment has a state dot and two lines: its name, then "state · where" ("Training ·
-  Derecho", "Queued · Casper", "Stopped · Derecho", "Needs preprocess · Casper").
+- **The list:** each experiment has a state dot and two lines: its name, then its state and the one number that
+  matters ("Training · 34/100", "Stopped · epoch 20/60", "Trained · best 0.378", "Rolling out · 12/30 inits"). The
+  host is added only when experiments span more than one.
   - Sort: experiments that need attention first (failed, stopped, a health flag, an approval waiting), then
     running, then the rest by last update.
 - **View all** opens the experiments table (§5.3).
-- **Footer:** where experiments were found (the `remote.yaml` roots), with a hint to run `credit remote-setup` on
-  the host to add folders. The GUI never widens the roots itself.
+- **Where experiments come from** (the `remote.yaml` roots, and `credit remote-setup` to add folders) is in each
+  host's dialog and the empty states, not in the rail. The GUI never widens the roots itself.
 
 ### 5.3 All experiments
 
-The sketch's table: experiment, status pill with detail, progress bar (epoch/epochs), validation-loss sparkline and
-last value, where (cluster, resources), data, updated. The heading counts what needs the user ("5 experiments, 1
-needs you").
+The sketch's table, trimmed: experiment, status pill (detail in its tooltip) with what needs the person, epochs
+(bar), validation-loss sparkline and last value, best validation loss, where (only when there's more than one host),
+updated. The heading counts what needs the user ("5 experiments, 1 needs you").
 
 - **Data:** `GET /api/runs` grouped by `save_loc` (gap 1), each with its `as_of`.
 - **Sparklines** come from the run snapshot's `epoch_tail`: the validation loss of the last 50 epochs (gap 12). The
   table makes no reads beyond the run list.
 
-### 5.4 Experiment header and lifecycle strip
+### 5.4 Experiment header and lifecycle tabs
 
-- **Name, plus the latest run's state pill.**
-- **Paths:** `save_loc` and `config` (copyable), and the model, data, grid and generation.
-- **The six-stage strip:** each stage shows ✓, current or not yet, with its command (`credit submit`). Clicking a
-  stage opens the tab where it happens.
-- **Tabs:** Monitor · Config · Launch · Results · Files.
+- **Name, the state pill** (detail in its tooltip), and **live** or **stale** beside it.
+- **Actions:** Cancel… (when the run in view has live jobs), **Launch…** (the stage's launch: Setup → preprocess,
+  Training → train, Testing and Inference → rollout), **Paths** (a disclosure with `save_loc`, `config` and the
+  resources, copyable), and Ask Claude.
+- **Lifecycle tabs** replace the sketch's six-stage strip *and* its Monitor · Config · Launch · Results tabs, which
+  mapped onto each other many-to-one and both showed on every tab. *(Changed 2026-12-23.)*
 
-### 5.5 Monitor
+  | Tab | Holds | Stages it carries |
+  |---|---|---|
+  | **Setup** | where config, check and preprocessing stand (with Preprocess… when needed), then the config editor (§5.6) | Configure, Check, Preprocess |
+  | **Training** | the train run's Monitor (§5.5), with a run picker when there are resumes | Train |
+  | **Testing** | validation by variable at the best epoch next to the latest; scorecards once `scores` exists (§5.8) | Evaluate |
+  | **Inference** | the rollouts, the picked one's Monitor, and its forecasts (§5.8) | Roll out |
+  | **Files** | §5.9 | |
 
-The sketch's best screen, and phase 1 of the work. The parts, top to bottom:
+  Each tab shows its stages' status as an icon (✓ done, ● in progress, ! needs attention), with the stages' reasons
+  in its tooltip. An experiment opens on the tab of its current stage: a running rollout on Inference, training on
+  Training.
+- **Launch is a dialog, not a tab** (§5.7). Old links (`#/x/…/monitor`, `config`, `launch`, `results`) and older
+  `show_in_studio` calls still land on the matching tab.
+
+### 5.5 Monitor (the Training tab)
+
+The sketch's best screen, and phase 1 of the work. *(Trimmed 2026-12-23: the loss chart used to start below the
+fold on a failed run.)* The parts, top to bottom: a freshness warning (only when degraded), the banner (only when
+something needs the person), three cards, the loss chart full width, per-variable metrics, the log (collapsed). The
+same Monitor shows a rollout or preprocess run on Inference and Setup.
 
 **State banner.** One sentence on what's going on and what to do next, built from the run snapshot (`detail`,
 `state`, jobs, `stop_reason`, `error`), with a primary action and its CLI. The sketch's examples map one to one:
@@ -224,19 +253,26 @@ A health flag adds a line under the banner:
 - `diverging`: the loss is rising
 - `walltime_risk`: the job will hit walltime before its epochs finish
 
-**Cards:**
-- **Epoch** (34 / 100, with epochs per job)
-- **Validation loss** (with the change since the last epoch)
-- **Job** (4 / 10, with walltime used of limit)
-- **Epoch in progress** (41 %, batches, ETA)
+**Cards** (three; none before the first epoch, when the banner and the log are the page):
+- **Epoch:** 34 / 100, with the epoch in progress as a thin second bar ("epoch 35: 41 % · ~6 min left", live from
+  `train.progress`, not from parsing tqdm) and the time left for the whole run when it can be estimated.
+- **Validation loss:** the latest and the best ("0.381 · best 0.378 @ 33"), with the trend over the last few epochs
+  rather than the epoch-to-epoch change, which flagged normal noise as bad.
+- **Job:** 4 / 10 with walltime used of limit, and the **job chain as a segmented bar** (one segment per job, by
+  state; job ids in the tooltips). This replaces the sketch's Job chain panel.
 
-The in-progress card is live: it comes from `train.progress` events, not from parsing tqdm.
+The failed banner leads with the diagnosis and its fix. When a finding names a config key (`config_key`, e.g.
+`trainer.train_batch_size` for CUDA OOM), the primary action is **Edit train_batch_size** (it opens Setup at the
+field); Resume is secondary, since resuming unchanged fails the same way. Info findings that explain PBS mechanics
+are left out.
 
 **Loss chart.**
 - **Data:** epoch points from `GET /api/runs/{id}/metrics?source=epoch`, plus the in-epoch line from
   `source=progress`.
 - **Live updates:** points stream in from `train.progress` on `/events`.
-- **Toggles:** loss / rmse / lr. A best-epoch marker, and a shaded "epochs not run yet" region.
+- **Axes:** log y by default (with a linear/full-range toggle), since after warm-up the differences that decide
+  anything are a few percent; x fitted to the epochs run, not to `epochs_total` (the Epoch card shows progress).
+- **Toggles:** loss / rmse / lr, and a best-epoch marker. Where the data comes from is in the legend's tooltip.
 - **Latency:** a point appears about the emit interval plus 1–2 s after the trainer writes it (DESIGN §5.5).
 
 **Per-variable table.**
@@ -246,11 +282,9 @@ The in-progress card is live: it comes from `train.progress` events, not from pa
 - **Size:** these rows are large, so they're only fetched for this table, with `columns=`. The run snapshot carries
   headline columns only.
 
-**Job chain.** A tile per job:
-- **What each tile shows:** index, job id, and state (queued · held/afterok · running with walltime · exit 0 ·
-  walltime · signal · removed · gone).
-- **Data:** the run's `jobs`.
-- **The current job** is highlighted.
+**Job chain:** now the segmented bar in the Job card. Each segment's tooltip has the job's index, id and state
+(queued · held/afterok · running with walltime · exit 0 · walltime · signal · removed · gone); the current job is
+marked.
 
 **Live log.**
 - **Content:** the tail of the current job's log, plus the current tqdm frame, which is updated in place.
@@ -258,8 +292,8 @@ The in-progress card is live: it comes from `train.progress` events, not from pa
 - **Search:** a grep box that passes `grep=`.
 - **Display:** monospace, as text only, with the untrusted-text note when it's shown in an assistant context.
 
-**Freshness footer:** "as of 12:04:31 · live". If stale: "stale · cached 4.7 days ago · HPC unreachable". If the
-login expired: "needs login · Connect".
+**Freshness:** "live" beside the state pill in the header. Only when degraded, a line at the top of the Monitor:
+"stale · cached 4.7 days ago · HPC unreachable", or "needs login · Connect".
 
 ### 5.6 Config
 
@@ -299,14 +333,17 @@ A laptop-side static check would make this instant (open question 3).
 
 **Gen1 configs** open read-only, with a **Convert** button. Convert is unsupported on the remote side today (gap 6).
 
-### 5.7 Launch
+### 5.7 Launch (a dialog)
 
-The sketch's layout:
-- **Where:** cards for this machine (disabled, "login nodes are shared"), Casper, Derecho and a SLURM site.
-- **What:** train · preprocess · rollout · realtime, plus "Resume from the last checkpoint" (`--reload`).
-- **Resources:** GPUs, nodes, launcher, walltime, account, queue.
-- **Job plan:** cluster, account, GPUs, walltime, chain, memory, and the GPU-hours ceiling.
-- **Script preview,** the CLI command, and **Submit…** / **Save script only**.
+Launching is an action of a stage, not a tab *(changed 2026-12-23)*: Training → Start training or Resume, Inference →
+Roll out…, Setup → Preprocess…, and the header's Launch…. Each opens the same dialog with the kind preset. Opened as a
+tab on a running experiment, the old Launch defaulted to a fresh training run and planned ~480 GPU-hours at once.
+- **What:** train · preprocess · rollout · realtime, plus "Continue from the last checkpoint" for a stopped train run.
+  Starting a second training run while one is live says so.
+- **Where:** a choice only when more than one host is connected (no disabled "this machine" card).
+- **Resources:** GPUs, nodes, walltime, account, queue, chain or parallel jobs.
+- **Plan:** where, resources, chain, and the GPU-hours against the budget. The paths, the CLI command and the job
+  scripts (one disclosure, a job picker inside) are behind disclosures. **Submit…**.
 
 **What changes against the sketch:**
 - **The plan comes from HPC.** Each change (debounced) calls `POST /api/plans`. The plan verb returns the exact
@@ -324,15 +361,24 @@ The sketch's layout:
 - **Resume** prefills from the stopped run (`resume_run`), with the parent shown.
 - **Rollout** shows `--jobs N` repeating the work, where the user chooses it (a known CREDIT limit, from the sketch).
 
-### 5.8 Results
+### 5.8 Testing and Inference
 
-- **Quick look:** truth, prediction and difference maps for one validation sample, a field picker (2 m temperature,
-  Z500, T850) and a lead time.
-- **WeatherBench2 scorecard,** once a rollout is scored.
-- **Data: neither exists yet.** The remote `render` verb is unsupported (gap 4), and there's no scores verb
-  (gap 5).
-- **Until they exist:** show "Set up rollout" (Launch, mode rollout), and the CLI commands (`credit plot … --denorm`,
-  `credit metrics --netcdf …`) with copy buttons.
+The sketch's Results, split in two *(2026-12-23)*.
+
+**Testing:** how good the model is.
+- **Now:** validation by variable at the best epoch (the checkpoint you'd roll out) next to the latest, with a trend.
+  It reads the same per-variable columns as the Monitor's table.
+- **Later:** the WeatherBench2 scorecard once a rollout is scored, and the quick look (truth, prediction and
+  difference maps for a sample, a field picker and a lead time). Neither exists yet: the remote `render` verb is
+  unsupported (gap 4), and there's no scores verb (gap 5). Until then, one line with `credit metrics --netcdf …` and
+  `credit plot … --denorm`.
+
+**Inference:** the rollouts.
+- **Each rollout:** started, state, progress as inits written ("12 / 30"), and the checkpoint it used, from
+  `rollout.progress` events (`RunSnapshot.rollout`).
+- **The picked rollout:** its Monitor (banner, cards, log), and its forecasts (count and size, the file list behind a
+  disclosure).
+- **No rollout yet:** Roll out….
 
 ### 5.9 Files
 
@@ -513,7 +559,8 @@ From the sketch, whose palette is drawn from the CREDIT logo (navy wordmark, oce
   - stopped and failed (red)
   - needs-something (grey)
   - stale data (a hatched badge, not a colour change)
-- **Every action** shows the CLI command in mono, with a copy button.
+- **Every action can show** its CLI command in mono, with a copy button: in its dialog always, everywhere with Show
+  commands on (§2).
 - **Layout:**
   - **Desktop:** a 3-column shell (rail · workspace · drawer).
   - **Below 900 px:** the rail becomes a menu.

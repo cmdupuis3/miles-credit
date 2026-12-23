@@ -64,8 +64,6 @@ export function SubmitConfirm({ plan, onSubmitted, onBack }: {
       {b?.overDay ? <span class="warn-text">Over today's budget ({b.text}): HPC will refuse it, and the daily limit
         has no override. Plan a smaller run, or wait for earlier submissions to leave the 24-hour window.</span> : null}
       {refused && !typedOk ? null : <ErrorNote error={error} />}
-      <span class="small muted">The plan expires {new Date(plan.expires_at).toLocaleTimeString()}. If the config
-        changed on HPC since it was made, the submit is refused and nothing runs.</span>
       <div class="row">
         <button type="button" class="btn primary" disabled={busy || !typedOk} onClick={() => void submit()}>
           {busy ? 'Submitting…' : `Submit ${n} job${n === 1 ? '' : 's'}`}</button>

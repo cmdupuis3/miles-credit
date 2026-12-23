@@ -2,13 +2,14 @@
 //
 //   #/                       the default: the first experiment, or the empty state
 //   #/all                    all experiments
-//   #/x/<save_loc>/<tab>     one experiment (tab: monitor | config | launch | results | files)
+//   #/x/<save_loc>/<tab>     one experiment (tab: setup | training | testing | inference | files; the old
+//                            monitor | config | launch | results still open the matching tab)
 //   #approvals, #/approvals  the approvals view
 //   #/new                    new experiment
 //   #/activity               what the person and Claude did (DESIGN §5.10)
 
 import { signal } from '@preact/signals';
-import type { Tab } from './experiments';
+import { tabNamed, type Tab } from './experiments';
 
 export type Route =
   | { view: 'home' }
@@ -17,8 +18,6 @@ export type Route =
   | { view: 'new' }
   | { view: 'activity' }
   | { view: 'exp'; key: string; tab: Tab };
-
-const TABS: Tab[] = ['monitor', 'config', 'launch', 'results', 'files'];
 
 export function parseHash(hash: string): Route {
   const h = hash.replace(/^#/, '');
@@ -34,7 +33,7 @@ export function parseHash(hash: string): Route {
     } catch {
       return { view: 'home' };
     }
-    const tab = (TABS as string[]).includes(m[2] ?? '') ? (m[2] as Tab) : 'monitor';
+    const tab = tabNamed(m[2]) ?? 'training';
     return { view: 'exp', key, tab };
   }
   return { view: 'home' };

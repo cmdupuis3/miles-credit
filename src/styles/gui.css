@@ -219,3 +219,46 @@ dialog.dlg::backdrop{background:rgba(5,15,25,.45)}
   background:var(--surface);border:1px solid var(--accent-line);border-radius:12px;padding:12px 14px;
   box-shadow:0 8px 24px color-mix(in srgb,var(--fg) 18%,transparent);display:flex;flex-direction:column;gap:8px}
 .guide-note{white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* ---- Experiment header and lifecycle tabs (review 2026-12-23: signal on the surface, provenance one click away) ---- */
+.xhead{align-items:center}
+.xtitle{gap:10px;min-width:0}
+.xactions{gap:6px;flex-wrap:wrap}
+.pop{position:relative}
+.pop>summary{list-style:none;cursor:pointer}
+.pop>summary::-webkit-details-marker{display:none}
+.pop-body{position:absolute;right:0;top:calc(100% + 6px);z-index:20;width:min(640px,calc(100vw - 40px));background:var(--surface);border:1px solid var(--line-2);border-radius:10px;box-shadow:var(--shadow);padding:12px 14px;display:flex;flex-direction:column;gap:8px;font-size:12.5px}
+.pop-body>div{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.pop-body .eyebrow{width:72px;flex:none}
+.pop-body code{font-family:var(--f-mono);font-size:12px;word-break:break-all;color:var(--fg)}
+.life-tabs .tab{display:inline-flex;align-items:center;gap:7px}
+.life-tabs .ic{width:15px;height:15px;border-radius:50%;flex:none;display:grid;place-items:center;font-size:9.5px;font-weight:700;border:1.5px solid var(--line-2);background:var(--surface)}
+.life-tabs .st-done .ic{background:var(--ok);border-color:var(--ok);color:#fff}
+.life-tabs .st-active .ic{border-color:var(--accent)}
+.life-tabs .st-active .ic::after{content:"";width:5px;height:5px;border-radius:50%;background:var(--accent)}
+.life-tabs .st-wait .ic{border-color:var(--warn);border-style:dashed}
+.life-tabs .st-next .ic{border-color:var(--accent);border-style:dashed}
+.life-tabs .st-fail .ic{background:var(--err);border-color:var(--err);color:#fff}
+.run-picker{align-self:flex-start}
+.run-picker select{max-width:min(420px,70vw)}
+
+/* Setup's stage line */
+.setup-strip{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;font-size:13px}
+.setup-st{display:inline-flex;align-items:center;gap:7px;color:var(--muted)}
+.setup-st .ic{width:15px;height:15px;border-radius:50%;display:grid;place-items:center;font-size:9.5px;font-weight:700;border:1.5px solid var(--line-2)}
+.setup-st.done{color:var(--fg)} .setup-st.done .ic{background:var(--ok);border-color:var(--ok);color:#fff}
+.setup-st.fail{color:var(--err)} .setup-st.fail .ic{background:var(--err);border-color:var(--err);color:#fff}
+.setup-st.active .ic,.setup-st.wait .ic{border-color:var(--accent);border-style:dashed}
+
+/* The launch dialog */
+.launch{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start}
+.plan-h{margin:0;font-size:14px;font-weight:600}
+.seg.small-seg{margin:6px 0}
+.seg.small-seg button{padding:3px 9px;font-size:12px}
+table tr.sel td{background:var(--accent-soft)}
+@media (max-width:760px){
+  .launch{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:600px){
+  .cmd-toggle{display:none}
+}

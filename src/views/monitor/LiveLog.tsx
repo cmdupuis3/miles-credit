@@ -1,5 +1,5 @@
-// The live log (DESIGN §5.5): the tail of a job's log plus the current tqdm frame, updated in place. Text from HPC is
-// data: it is rendered as text only, never as HTML, and never acted on.
+// The live log (DESIGN §5.5): the tail of a job's log plus the current tqdm frame, updated in place, about 12 lines
+// tall until expanded. Text from HPC is data: it is rendered as text only, never as HTML, and never acted on.
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../../api/client';
@@ -20,8 +20,18 @@ function currentJobKey(run: RunSnapshot): string | null {
   return started?.job_key ?? run.jobs[run.jobs.length - 1]?.job_key ?? null;
 }
 
-export function LiveLog({ run, feed, anchor }: { run: RunSnapshot; feed: RunFeed; anchor?: string }) {
+export function LiveLog({ run, feed, anchor, expanded: startExpanded = false }: {
+  run: RunSnapshot;
+  feed: RunFeed;
+  anchor?: string;
+  /** Start expanded (a failed run's log is the page). */
+  expanded?: boolean;
+}) {
   const auto = currentJobKey(run);
+  const [expanded, setExpanded] = useState(startExpanded);
+  useEffect(() => {
+    if (startExpanded) setExpanded(true); // the run just failed
+  }, [startExpanded]);
   const [jobKey, setJobKey] = useState<string | null>(null);
   const key = jobKey ?? auto;
   const [text, setText] = useState('');
@@ -119,9 +129,9 @@ export function LiveLog({ run, feed, anchor }: { run: RunSnapshot; feed: RunFeed
   useLayoutEffect(() => {
     const el = box.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [text, frame]);
+  }, [text, frame, expanded]);
 
-  const cli = path ? (q ? `grep -E ${shq(q)} ${shq(path)}` : `tail -c ${TAIL} ${shq(path)}`) : null;
+  const boxId = `${anchor ?? 'log'}-text`;
   return (
     <div class="panel" id={anchor} data-guide="panel:log">
       <div class="panel-h">
@@ -139,10 +149,13 @@ export function LiveLog({ run, feed, anchor }: { run: RunSnapshot; feed: RunFeed
           <input type="search" placeholder="grep (regex)" value={grep} aria-label="Filter the log"
             onInput={(e) => setGrep((e.currentTarget as HTMLInputElement).value)} />
           {loading ? <Spinner label="Loading the log" /> : null}
+          <button type="button" class="btn small ghost" aria-expanded={expanded} aria-controls={boxId}
+            onClick={() => setExpanded(!expanded)}>{expanded ? 'Collapse' : 'Expand'}</button>
         </div>
       </div>
       <ErrorNote error={error} />
-      <div class="code log logbox" ref={box} tabIndex={0} aria-label="Log text"
+      <div class={`code log logbox ${expanded ? 'mon-log-tall' : 'mon-log-short'}`} id={boxId} ref={box} tabIndex={0}
+        aria-label="Log text"
         onScroll={(e) => {
           const el = e.currentTarget as HTMLDivElement;
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
@@ -150,11 +163,10 @@ export function LiveLog({ run, feed, anchor }: { run: RunSnapshot; feed: RunFeed
         <pre>{text || (loading ? '' : q ? 'No lines match.' : 'Nothing in the log yet.')}</pre>
         {frame ? <pre class="frame">{frame}</pre> : null}
       </div>
-      <div class="row" style={{ justifyContent: 'space-between', marginTop: '6px' }}>
-        <span class="src">{path ? <code>{path}</code> : 'no log file yet'}{q ? ' · filtered' : ''}
-          {' '}· text from HPC, shown as text</span>
-        <Cli cmd={cli} />
-      </div>
+      <p class="src mon-logpath">{path ? <code>{path}</code> : 'no log file yet'}{q ? ' · filtered' : ''}</p>
+      {/* Only with Show commands on: the same read from a terminal, and the run's status. */}
+      <Cli cmd={path ? (q ? `grep -E ${shq(q)} ${shq(path)}` : `tail -c ${TAIL} ${shq(path)}`) : null} />
+      <Cli cmd={run.cli} />
     </div>
   );
 }

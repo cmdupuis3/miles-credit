@@ -12,6 +12,7 @@ function run(p: Partial<RunSnapshot>): RunSnapshot {
     epochs_left: null, chain_left: null, jobs: [], progress: null, latest_epoch: null, epoch_tail: null, best: null,
     last_checkpoint: null, stop_reason: null, error: null, parent_run_id: null, as_of: '2026-11-04T12:00:00Z',
     stale: false, cli: null, cli_actions: { resume: null, cancel: null, cancel_pending: null, rollout: null },
+    rollout: null,
     ...p,
   };
 }
@@ -31,27 +32,32 @@ const step = (target: string, p: Partial<GuideStep> = {}): GuideStep =>
 
 describe('guide steps', () => {
   it('know which tab a target lives on', () => {
-    expect(tabFor('field:trainer.num_epoch')).toBe('config');
-    expect(tabFor('button:submit')).toBe('launch');
-    expect(tabFor('tab:results')).toBe('results');
-    expect(tabFor('panel:loss')).toBe('monitor');
+    expect(tabFor('field:trainer.num_epoch')).toBe('setup');
+    expect(tabFor('button:submit')).toBeNull(); // in the launch dialog, which any tab opens
+    expect(tabFor('button:cancel')).toBeNull(); // in the header
+    expect(tabFor('tab:inference')).toBe('inference');
+    expect(tabFor('tab:results')).toBe('inference'); // an older name
+    expect(tabFor('panel:rollouts')).toBe('inference');
+    expect(tabFor('panel:loss')).toBe('training');
     expect(experimentPage('nav:approvals')).toBe(false);
     expect(experimentPage('button:save')).toBe(true);
   });
 
   it('say whether the element is on the open page, and where to go if not', () => {
     const save = step('button:save', { run_id: 'train-1' });
-    expect(placement(save, { view: 'exp', key: '/s/exp', tab: 'config' }, list)).toEqual({ here: true });
-    expect(placement(save, { view: 'exp', key: '/s/exp', tab: 'monitor' }, list)).toEqual(
-      { here: false, go: { view: 'exp', key: '/s/exp', tab: 'config' }, where: 'exp · Config' });
-    expect(placement(save, { view: 'exp', key: '/s/other', tab: 'config' }, list)).toMatchObject({ here: false });
+    expect(placement(save, { view: 'exp', key: '/s/exp', tab: 'setup' }, list)).toEqual({ here: true });
+    expect(placement(save, { view: 'exp', key: '/s/exp', tab: 'training' }, list)).toEqual(
+      { here: false, go: { view: 'exp', key: '/s/exp', tab: 'setup' }, where: 'exp · Setup' });
+    expect(placement(save, { view: 'exp', key: '/s/other', tab: 'setup' }, list)).toMatchObject({ here: false });
+    expect(placement(step('button:cancel', { run_id: 'train-1' }), { view: 'exp', key: '/s/exp', tab: 'files' }, list))
+      .toEqual({ here: true });
     // A tab is there on any tab of its experiment.
-    expect(placement(step('tab:config', { save_loc: '/s/exp' }), { view: 'exp', key: '/s/exp', tab: 'files' }, list))
+    expect(placement(step('tab:setup', { save_loc: '/s/exp' }), { view: 'exp', key: '/s/exp', tab: 'files' }, list))
       .toEqual({ here: true });
     expect(placement(step('approval:appr-1'), { view: 'all' }, list)).toMatchObject({ here: false, where: 'Approvals' });
     expect(placement(step('nav:activity'), { view: 'all' }, list)).toEqual({ here: true });
     // No experiment named: whichever is open.
-    expect(placement(step('panel:log'), { view: 'exp', key: '/s/other', tab: 'monitor' }, list)).toEqual({ here: true });
+    expect(placement(step('panel:log'), { view: 'exp', key: '/s/other', tab: 'training' }, list)).toEqual({ here: true });
     expect(placement(step('panel:log'), { view: 'all' }, list)).toMatchObject({ here: false, go: null });
   });
 
@@ -63,7 +69,8 @@ describe('guide steps', () => {
     expect(marks(el('button:save'), step('button:save'), list)).toBe(true);
     expect(stepName(s, list)).toBe('other');
     expect(stepName(step('field:trainer.num_epoch'), list)).toBe('the num_epoch field');
-    expect(stepName(step('tab:config'), list)).toBe('the Config tab');
+    expect(stepName(step('tab:setup'), list)).toBe('the Setup tab');
+    expect(stepName(step('tab:config'), list)).toBe('the Setup tab'); // an older name
   });
 
   it('cover every fixed target the studio accepts with a data-guide in the GUI', () => {

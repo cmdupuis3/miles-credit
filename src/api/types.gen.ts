@@ -16,7 +16,7 @@ export type StageKey = "configure" | "check" | "preprocess" | "train" | "rollout
 export type StageStatus = "done" | "active" | "wait" | "fail" | "next" | "todo";
 
 /** What a guide step can point at without a parameter; the GUI marks each with data-guide (CONTRACTS "Guides"). */
-export const GUIDE_FIXED_TARGETS = ["nav:new", "nav:all", "nav:approvals", "nav:activity", "button:sync", "panel:loss", "panel:vars", "panel:log", "panel:jobs", "button:resume", "button:cancel", "panel:changes", "button:save", "button:discard", "panel:plan", "button:submit", "panel:rollouts"] as const;
+export const GUIDE_FIXED_TARGETS = ["nav:new", "nav:all", "nav:approvals", "nav:activity", "button:sync", "panel:loss", "panel:vars", "panel:log", "panel:jobs", "button:resume", "button:cancel", "panel:changes", "button:save", "button:discard", "button:launch", "panel:plan", "button:submit", "panel:rollouts"] as const;
 export const GUIDE_MAX_STEPS = 12;
 
 /** One thing the user or an agent did, from CREDIT Studio's activity log. */
@@ -244,6 +244,8 @@ export interface Finding {
   where: string;
   message: string;
   fix: string | null;
+  /** The dotted config key the fix changes, when it points at one, e.g. trainer.train_batch_size (diagnose_run); the GUI links it to that field. */
+  config_key: string | null;
 }
 
 /** Claude's guide: a stack of things for the user to click, the top first. Clicking the top pops it. */
@@ -258,7 +260,7 @@ export interface GuideState {
 }
 
 export interface GuideStep {
-  /** What to highlight: one of the guide targets, e.g. tab:config or button:save. */
+  /** What to highlight: one of the guide targets, e.g. tab:setup or button:save. */
   target: string;
   /** One short line shown with the step. */
   note: string;
@@ -270,7 +272,7 @@ export interface GuideStep {
 }
 
 export interface GuideStepIn {
-  /** What to highlight: one of the guide targets, e.g. tab:config or button:save. */
+  /** What to highlight: one of the guide targets, e.g. tab:setup or button:save. */
   target: string;
   /** One short line shown with the step. */
   note: string;
@@ -491,6 +493,28 @@ export interface RemoteHello {
   policy?: HostPolicy | null;
 }
 
+/** The forecasts a rollout has written, from its latest `rollout.progress` event (CONTRACTS "Run state and health"). */
+export interface RolloutProgress {
+  /** Forecasts (init times) written so far. */
+  inits_done: number | null;
+  /** Forecasts the rollout will write. */
+  inits_total: number | null;
+  /** Init time of the last forecast written (ISO, naive UTC). */
+  last_init: string | null;
+  /** The first planned init time. */
+  first_init: string | null;
+  /** The last planned init time. */
+  last_init_planned: string | null;
+  /** Forecast steps (lead times) per init. */
+  steps_per_init: number | null;
+  /** The checkpoint file the model was loaded from. */
+  checkpoint: string | null;
+  /** 0-based epoch of that checkpoint: from the event, else from the newest `checkpoint.saved` of that path on the host before the rollout started. */
+  checkpoint_epoch: number | null;
+  /** Time of the event. */
+  at: string | null;
+}
+
 export interface RunSnapshot {
   run_id: string;
   host: string;
@@ -522,6 +546,8 @@ export interface RunSnapshot {
   /** {epoch, metric, value} of the best validation row. */
   best: Record<string, unknown> | null;
   last_checkpoint: Checkpoint | null;
+  /** Rollout and realtime runs: forecasts written so far. */
+  rollout: RolloutProgress | null;
   stop_reason: string | null;
   error: Record<string, unknown> | null;
   parent_run_id: string | null;
@@ -558,7 +584,7 @@ export interface StudioFocus {
   /** The experiment open, if any. */
   save_loc: string | null;
   run_id: string | null;
-  /** monitor, config, launch, results or files. */
+  /** setup, training, testing, inference or files. */
   tab: string | null;
   config_path: string | null;
   /** Unsaved edits to config_path. */

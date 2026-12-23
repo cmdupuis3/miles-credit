@@ -15,7 +15,7 @@ function run(p: Partial<RunSnapshot>): RunSnapshot {
     epochs_per_job: 5, epochs_left: null, chain_left: null, jobs: [], progress: null, latest_epoch: null, epoch_tail: null, best: null,
     last_checkpoint: null,
     stop_reason: null, error: null, parent_run_id: null, as_of: '2026-11-04T12:00:00Z', stale: false, cli: null,
-    cli_actions: { resume: null, cancel: null, cancel_pending: null, rollout: null },
+    cli_actions: { resume: null, cancel: null, cancel_pending: null, rollout: null }, rollout: null,
     ...p,
   };
 }
@@ -107,7 +107,7 @@ describe('experiments', () => {
     expect(xs[0]!.runs.map((r) => r.run_id)).toEqual(['b', 'b0']);
     expect(xs[0]!.train?.run_id).toBe('b');
     expect(xs[0]!.approvals).toEqual([appr]);
-    expect(xs[0]!.stages).toEqual([{ key: 'train', label: 'Train', cmd: 'credit submit', tab: 'monitor',
+    expect(xs[0]!.stages).toEqual([{ key: 'train', label: 'Train', cmd: 'credit submit', tab: 'training',
       status: 'done', why: 'train run b is completed' }]);
     expect(xs[1]).toMatchObject({ label: 'Rolled out', where: 'Derecho', attention: false, train: null });
     expect(xs[1]!.runs.map((r) => r.run_id)).toEqual(['new', 'r']);
@@ -137,7 +137,8 @@ describe('router', () => {
   it('accepts the studio approve_url', () => {
     expect(parseHash('#approvals')).toEqual({ view: 'approvals' });
     expect(parseHash('#/x/%E0%A4%A')).toEqual({ view: 'home' });
-    expect(parseHash('#/x/abc/bogus')).toEqual({ view: 'exp', key: 'abc', tab: 'monitor' });
+    expect(parseHash('#/x/abc/bogus')).toEqual({ view: 'exp', key: 'abc', tab: 'training' });
+    expect(parseHash('#/x/abc/config')).toEqual({ view: 'exp', key: 'abc', tab: 'setup' });
   });
 });
 

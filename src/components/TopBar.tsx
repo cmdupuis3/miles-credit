@@ -8,6 +8,7 @@ import { href } from '../lib/router';
 import {
   hosts, lastSync, loadHosts, now, pendingApprovals, runs, streamStatus, syncError, syncing, syncNow, type HostView,
 } from '../state/store';
+import { showCommands } from '../state/prefs';
 import { ConnectDialog } from './ConnectDialog';
 import { Cli, Dialog, Spinner, toast } from './ui';
 
@@ -27,10 +28,9 @@ function lastGood(host: string): number | null {
 function chipText(h: HostView): { cls: string; dot: string; state: string; detail: string } {
   switch (h.state) {
     case 'connected':
-    case 'local': {
-      const age = typeof h.master_age_s === 'number' ? ` · ${duration(h.master_age_s)}` : '';
-      return { cls: '', dot: '', state: h.state === 'local' ? 'local' : 'connected', detail: age };
-    }
+    case 'local':
+      // Connected is the normal state: the dot says it; the session's age is in the host dialog.
+      return { cls: '', dot: '', state: h.state === 'local' ? 'local' : 'connected', detail: '' };
     case 'needs_login':
       return { cls: 'needs', dot: 'warn', state: 'needs login', detail: '' };
     case 'unreachable': {
@@ -53,7 +53,8 @@ function HostChip({ h, onConnect, onOpen }: { h: HostView; onConnect: () => void
         title={h.detail ?? undefined} aria-label={`${h.host}: ${t.state}. Details`}>
         <b>{h.host}</b>
       </button>
-      <span class="host-detail">{t.state}{t.detail}</span>
+      {h.state === 'connected' || h.state === 'local' ? <span class="sr-only">{t.state}</span>
+        : <span class="host-detail">{t.state}{t.detail}</span>}
       {canConnect ? <button type="button" class="btn small primary" data-guide={`button:connect:${h.host}`}
         onClick={onConnect}>Connect</button> : null}
     </span>
@@ -117,7 +118,7 @@ function HostDialog({ h, onClose, onConnect }: { h: HostView; onClose: () => voi
       {h.state === 'needs_login' && h.login_command ? (
         <div class="col">
           <p class="small">Log in from a terminal, then sync:</p>
-          <Cli cmd={h.login_command} />
+          <Cli always cmd={h.login_command} />
         </div>
       ) : null}
       {pol && pol.configured === false ? (
@@ -167,7 +168,11 @@ export function TopBar() {
         {syncText}
         {syncError.value ? ' · sync failed' : ''}
       </button>
-      <a class="btn small" data-guide="nav:activity" href={href({ view: 'activity' })}
+      <button type="button" class="btn small ghost cmd-toggle" aria-pressed={showCommands.value}
+        title="Show the equivalent credit command beside every action"
+        onClick={() => { showCommands.value = !showCommands.value; }}>
+        {showCommands.value ? 'Hide commands' : 'Show commands'}</button>
+      <a class="btn small ghost" data-guide="nav:activity" href={href({ view: 'activity' })}
         title="What you and Claude did in the studio">Activity</a>
       <a class={`btn small appr-btn${n ? ' has' : ''}`} data-guide="nav:approvals"
         href={href({ view: 'approvals' })}>

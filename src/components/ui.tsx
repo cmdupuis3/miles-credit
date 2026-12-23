@@ -5,6 +5,7 @@ import type { ComponentChildren, TargetedEvent } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError } from '../api/client';
 import type { Tone } from '../lib/experiments';
+import { showCommands } from '../state/prefs';
 import { report } from '../state/report';
 
 // ---- copy ------------------------------------------------------------------------
@@ -49,9 +50,11 @@ export function CopyButton({ text, label = 'copy', onCopied }: { text: string; l
   );
 }
 
-/** Every action shows its CLI command, with a copy button (DESIGN §2.1). */
-export function Cli({ cmd, title }: { cmd: string | null | undefined; title?: string }) {
-  if (!cmd) return null;
+/** The CLI equivalent, with a copy button (DESIGN §2.1). Shown only when "Show commands" is on, unless `always`: the
+ * one place an action shows its command (its dialog or plan), and commands that are the only way to do something
+ * (setup steps, verbs the studio doesn't have yet). */
+export function Cli({ cmd, title, always }: { cmd: string | null | undefined; title?: string; always?: boolean }) {
+  if (!cmd || (!always && !showCommands.value)) return null;
   return (
     <span class="cli" title={title ?? 'The equivalent command'}>
       <span>{cmd}</span>
@@ -89,7 +92,7 @@ export function ErrorNote({ error, cli }: { error: unknown; cli?: string | null 
       <span class="t">{message}</span>
       {e?.fix ? <span>{e.fix}</span> : null}
       {e && e.code !== 'studio_unreachable' ? <span class="small faint">{e.code}</span> : null}
-      {cli ? <Cli cmd={cli} /> : null}
+      {cli ? <Cli cmd={cli} always /> : null}
     </div>
   );
 }

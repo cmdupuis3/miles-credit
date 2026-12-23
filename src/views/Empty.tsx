@@ -67,7 +67,7 @@ export function EmptyRuns({ error }: { error: ApiError | null }) {
         <div class="empty">
           <b>No hosts configured.</b>
           <span>Add one on this machine, then restart the studio:</span>
-          <Cli cmd="credit-mcp add-host casper --ssh USER@casper.hpc.ucar.edu --python /path/to/env/bin/python" />
+          <Cli always cmd="credit-mcp add-host casper --ssh USER@casper.hpc.ucar.edu --python /path/to/env/bin/python" />
         </div>
       ) : null}
       {needs.map((h) => (
@@ -76,14 +76,14 @@ export function EmptyRuns({ error }: { error: ApiError | null }) {
           <span>Runs on {h.host} show up once the studio can reach it.</span>
           {h.transport === 'inproc' ? (
             <button type="button" class="btn primary" onClick={() => setConnect(h.host)}>Connect to {h.host}</button>
-          ) : h.login_command ? <Cli cmd={h.login_command} /> : null}
+          ) : h.login_command ? <Cli always cmd={h.login_command} /> : null}
         </div>
       ))}
       {unconfigured.map((h) => (
         <div class="empty" key={`cfg-${h.host}`}>
           <b>No folders set up on {h.host}.</b>
           <span>Choose which folders the studio may use, on {h.host}:</span>
-          <Cli cmd={h.hello?.policy?.setup_command ?? 'credit remote-setup'} />
+          <Cli always cmd={h.hello?.policy?.setup_command ?? 'credit remote-setup'} />
         </div>
       ))}
       <div class="empty">
@@ -92,7 +92,7 @@ export function EmptyRuns({ error }: { error: ApiError | null }) {
           with <code>adopt_run</code>; it asks you here first).</span>
         <div class="row">
           <a class="btn primary" href={href({ view: 'new' })}>New experiment</a>
-          <Cli cmd="credit submit -c config.yml" />
+          <Cli always cmd="credit submit -c config.yml" />
         </div>
       </div>
       {connect ? <ConnectDialog host={connect} onClose={() => setConnect(null)} /> : null}

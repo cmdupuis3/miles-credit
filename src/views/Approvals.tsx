@@ -13,6 +13,7 @@ import { ago, amount, dateTime, relative, toNum } from '../lib/format';
 import {
   approvals, enableNotifications, experiments, loadApprovals, loadRuns, notifyPermission, now,
 } from '../state/store';
+import { defaultTab, type Tab } from '../lib/experiments';
 import { href } from '../lib/router';
 import type { Approval } from '../api/types.gen';
 
@@ -22,9 +23,9 @@ function who(a: Approval): string {
 }
 
 /** The experiment a pending or running approval concerns (the studio matches them), for a link back to it. */
-function experimentLink(a: Approval): { key: string; name: string } | null {
+function experimentLink(a: Approval): { key: string; name: string; tab: Tab } | null {
   const ex = experiments.value.find((x) => x.approvals.some((p) => p.approval_id === a.approval_id));
-  return ex ? { key: ex.key, name: ex.name } : null;
+  return ex ? { key: ex.key, name: ex.name, tab: defaultTab(ex) } : null;
 }
 
 function ApprovalCard({ a }: { a: Approval }) {
@@ -79,7 +80,7 @@ function ApprovalCard({ a }: { a: Approval }) {
         <span>on {a.host}</span>
         {pending ? <span>expires {relative(a.expires_at, now.value)}</span> : null}
         {a.decided_by ? <span>decided by {a.decided_by} {a.decided_at ? ago(a.decided_at, now.value) : ''}</span> : null}
-        {link ? <a href={href({ view: 'exp', key: link.key, tab: 'monitor' })}>{link.name}</a> : null}
+        {link ? <a href={href({ view: 'exp', key: link.key, tab: link.tab })}>{link.name}</a> : null}
         <code class="faint">{a.approval_id}</code>
       </div>
 
@@ -168,7 +169,7 @@ export function Approvals() {
           <div class="empty">
             <b>Nothing waiting.</b>
             <span>When Claude asks to start a run or change a config, it shows up here.</span>
-            <Cli cmd="credit-mcp serve" title="Claude connects with this (see the credit-mcp README)" />
+            <Cli always cmd="credit-mcp serve" title="Claude connects with this (see the credit-mcp README)" />
           </div>
         ) : open.map((a) => <ApprovalCard key={a.approval_id} a={a} />)}
       </div>

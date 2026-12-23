@@ -1,21 +1,27 @@
-// Monitor (DESIGN §5.5): what's going on and what to do next, the cards, the loss chart, per-variable metrics, the job
-// chain, the live log, and how fresh all of it is.
+// Monitor (DESIGN §5.5): signal on the surface, provenance one hover away. From the top: a freshness warning (only
+// when the numbers may be old), a banner (only when something needs the person), three cards (epoch, validation loss,
+// the job and its chain), the loss chart full width, per-variable metrics, and the log. A train run with no epochs
+// yet is just its banner and its log.
 
 import { useEffect, useState } from 'preact/hooks';
 import { api } from '../api/client';
-import type { Diagnosis, JobView, RunSnapshot } from '../api/types.gen';
+import type { Approval, Diagnosis, Finding, JobView, RunSnapshot } from '../api/types.gen';
 import { ConnectDialog } from '../components/ConnectDialog';
 import { Cli, ErrorNote, StaleBadge } from '../components/ui';
 import type { Experiment } from '../lib/experiments';
 import {
-  ago, clockTime, duration, hm, parseTime, pct, sig, toNum, utcTime,
+  ago, amount, clockTime, duration, hm, parseTime, pct, sig, toNum, utcTime,
 } from '../lib/format';
-import type { VarColumn } from '../lib/metrics';
-import { navigate } from '../lib/router';
+import { epochOf, type VarColumn } from '../lib/metrics';
+import { editConfigField } from '../state/configFocus';
 import { useRunFeed, type RunFeed } from '../state/feed';
+import { openLaunch } from '../state/launch';
 import { hosts, now } from '../state/store';
-import { CancelDialog, ResumeDialog } from './monitor/Actions';
-import { useEpochRows, useLiveProgress, useProgressPoints, useVarRows, type LiveProgress } from './monitor/data';
+import '../styles/monitor.css';
+import { ResumeDialog } from './monitor/Actions';
+import {
+  lossTrend, runTimeLeft, useEpochRows, useLiveProgress, useProgressPoints, useVarRows, type LiveProgress,
+} from './monitor/data';
 import { LiveLog } from './monitor/LiveLog';
 import { LossPanel, type ChartMode } from './monitor/LossPanel';
 import { VarPanel } from './monitor/VarPanel';
@@ -34,12 +40,64 @@ function range(nums: number[]): string {
   return a === b ? `job ${a}` : `jobs ${a}–${b}`;
 }
 
+/** "a, b and c" */
+function listJoin(parts: string[]): string {
+  return parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]!}`;
+}
+
 // ---------------------------------------------------------------------------
-// State banner
+// Approvals: one line
 // ---------------------------------------------------------------------------
 
+const KIND_PHRASE: Record<string, string> = {
+  train: 'a training run', rollout: 'a rollout', preprocess: 'a preprocessing run', realtime: 'a realtime run',
+};
+
+const ACTION_PHRASE: Record<Approval['action'], string> = {
+  start_run: 'a run', cancel_run: 'a cancel', adopt_run: 'adopting a run', edit_config: 'a config edit',
+  create_config: 'a new config', copy_template: 'a config from a template', convert_config: 'a config conversion',
+};
+
+/** "a resume (~192 GPU-h)", "a config edit". */
+function approvalPhrase(a: Approval): string {
+  if (a.action !== 'start_run') return ACTION_PHRASE[a.action] ?? a.action.replace(/_/g, ' ');
+  const plan = a.summary?.plan ?? null;
+  const gpu = toNum(a.summary?.gpu_hours ?? plan?.gpu_hours_estimate ?? null);
+  const what = plan?.parent_run_id ? 'a resume' : (plan ? KIND_PHRASE[plan.kind] : null) ?? 'a run';
+  return gpu !== null && Number.isFinite(gpu) ? `${what} (~${amount(gpu)} GPU-h)` : what;
+}
+
+function requester(list: Approval[]): string {
+  const names = [...new Set(list.map((a) => a.requested_by ?? 'mcp'))];
+  if (names.length !== 1) return 'MCP clients';
+  const n = names[0]!;
+  return /claude/i.test(n) ? 'Claude' : n === 'mcp' ? 'An MCP client' : n;
+}
+
+function ApprovalLine({ list }: { list: Approval[] }) {
+  if (!list.length) return null;
+  const who = requester(list);
+  const phrases = list.map(approvalPhrase);
+  return (
+    <div class="banner warn" role="status">
+      <div class="bx mon-oneline">
+        <span class="lead">{list.length === 1 ? `${who} asked for ${phrases[0]!}.` :
+          `${who} asked for ${list.length} things: ${listJoin(phrases)}.`}</span>
+        <a class="btn small" href="#approvals">Review</a>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// State banner: only when something needs the person
+// ---------------------------------------------------------------------------
+
+/** The diagnosis gains `config_key` (the setting a fix changes, e.g. trainer.train_batch_size). */
+type KeyedFinding = Finding & { config_key?: string | null };
+
 function Banner({ run, x }: { run: RunSnapshot; x: Experiment }) {
-  const [dialog, setDialog] = useState<'resume' | 'cancel' | null>(null);
+  const [resume, setResume] = useState(false);
   const [diag, setDiag] = useState<Diagnosis | null>(null);
   const [diagErr, setDiagErr] = useState<unknown>(null);
   const [why, setWhy] = useState(run.state === 'failed');
@@ -53,30 +111,18 @@ function Banner({ run, x }: { run: RunSnapshot; x: Experiment }) {
     setWhy(run.state === 'failed');
   }, [run.run_id, run.state]);
 
-  const per = run.epochs_per_job;
   const ckpt = run.last_checkpoint?.epoch ?? null;
   const train = run.kind === 'train';
-  const dialogs = (
-    <>
-      {dialog === 'resume' ? <ResumeDialog run={run} onClose={() => setDialog(null)} /> : null}
-      {dialog === 'cancel' ? <CancelDialog run={run} onClose={() => setDialog(null)} /> : null}
-    </>
-  );
-  const resumeBtn = train ? (
-    <button type="button" class="btn primary" data-guide="button:resume" onClick={() => setDialog('resume')}>
+  const dialogs = resume ? <ResumeDialog run={run} onClose={() => setResume(false)} /> : null;
+  const resumeBtn = (primary: boolean) => (train ? (
+    <button type="button" class={`btn${primary ? ' primary' : ''}`} data-guide="button:resume"
+      onClick={() => setResume(true)}>
       {ckpt !== null ? `Resume after epoch ${ckpt + 1}` : 'Resume'}
     </button>
-  ) : null;
+  ) : null);
 
-  if (run.state === 'running') {
-    // Running: the cards say it all (DESIGN §5.5); cancelling stays one deliberate step away.
-    return run.jobs.length ? (
-      <div class="row" style={{ justifyContent: 'flex-end', marginBottom: '-8px' }}>
-        <button type="button" class="btn small ghost" data-guide="button:cancel" onClick={() => setDialog('cancel')}>Cancel run…</button>
-        {dialogs}
-      </div>
-    ) : null;
-  }
+  // Running: the cards say it all; Cancel is in the experiment header.
+  if (run.state === 'running') return null;
 
   if (run.state === 'queued' || run.state === 'planned') {
     const held = run.jobs.filter((j) => j.state === 'held').map((j) => j.index);
@@ -87,46 +133,52 @@ function Banner({ run, x }: { run: RunSnapshot; x: Experiment }) {
           <span class="lead">{q ? `Job ${q.index} of ${run.jobs.length} is waiting in the ${String(run.target?.queue ??
             run.target?.cluster ?? run.host)} queue` : run.detail}
             {q?.estimated_start ? ` · est. start ${utcTime(q.estimated_start, now.value)}` : ''}
-            {held.length ? ` · ${range(held)} held (afterok)` : ''}</span>
+            {held.length ? ` · ${range(held)} held` : ''}</span>
           {q?.comment ? <span class="detail muted">Scheduler: {q.comment}</span> : null}
           <div class="acts">
-            <button type="button" class="btn" onClick={() => navigate({ view: 'exp', key: x.key, tab: 'launch' })}>
+            <button type="button" class="btn" onClick={() => openLaunch({ key: x.key, kind: run.kind })}>
               Change resources</button>
-            <button type="button" class="btn" data-guide="button:cancel" onClick={() => setDialog('cancel')}>Cancel chain…</button>
             <Cli cmd={run.cli_actions.cancel} />
           </div>
         </div>
-        {dialogs}
       </div>
     );
   }
 
   if (run.state === 'stopped' || run.state === 'failed' || run.state === 'cancelled') {
+    const failed = run.state === 'failed';
     const tone = run.state === 'cancelled' ? 'info' : 'err';
-    const removed = run.jobs.filter((j) => j.state === 'gone').map((j) => j.index);
+    // Only what explains this run: info findings (how an afterok chain works, …) stay out.
+    const all = (diag?.findings ?? []) as KeyedFinding[];
+    const top = all.find((f) => f.severity === 'error') ?? all[0] ?? null;
+    const topInLead = failed && diag !== null && top !== null && diag.summary.includes(top.message);
+    const shown = all.filter((f) => f.severity !== 'info' && !(topInLead && f === top));
+    const fixKey = all.find((f) => f.severity === 'error' && f.config_key)?.config_key ?? null;
+    const lead = cap(failed && diag ? diag.summary : run.detail);
     const focus = [...run.jobs].reverse().find((j) => j.state === 'finished') ?? null;
-    const lead = cap(run.state === 'failed' && diag ? diag.summary : run.detail);
+    const walltime = run.state === 'stopped' && run.stop_reason === 'walltime';
+    const per = run.epochs_per_job;
     return (
       <div class={`banner ${tone}`} role="status">
         <div class="bx">
           <span class="lead">{lead}</span>
-          {run.state === 'failed' && diag ? <span class="detail">{run.detail}</span> : null}
-          {run.state === 'stopped' && run.stop_reason === 'walltime' && focus ? (
-            <span class="detail">{focus.comment ?? `Job ${focus.index} used its walltime (${focus.walltime_limit ?? '?'})`}.
-              {per ? ` Each job runs ${per} epochs; lower trainer.num_epoch or raise the walltime so one fits.` : ''}
-              {removed.length ? ` ${cap(range(removed))} never started (afterok).` : ''}</span>
+          {topInLead && top?.fix ? <span class="detail">{top.fix}</span> : null}
+          {walltime ? (
+            <span class="detail">{per ? `Each job runs ${per} epochs, more than fit in ${focus?.walltime_limit
+              ? `its ${focus.walltime_limit}` : 'its'} walltime: lower ` : 'Lower '}<code>trainer.num_epoch</code> or
+              raise the walltime so one job fits.</span>
           ) : null}
-          {why && diag ? (
+          {why && diag && (shown.length || diag.traceback_tail) ? (
             <div class="col">
-              {diag.findings.map((f, i) => (
-                <div class={`fmsg ${f.severity === 'error' ? 'e' : f.severity === 'warning' ? 'w' : 'i'}`} key={i}>
+              {shown.map((f, i) => (
+                <div class={`fmsg ${f.severity === 'error' ? 'e' : 'w'}`} key={i}>
                   <span class="t"><b>{f.where}</b>: {f.message}</span>
                   {f.fix ? <span>{f.fix}</span> : null}
                 </div>
               ))}
               {diag.traceback_tail ? (
-                <details open={run.state === 'failed'}>
-                  <summary>Traceback (from the log)</summary>
+                <details>
+                  <summary>Traceback</summary>
                   <pre class="tb">{diag.traceback_tail}</pre>
                 </details>
               ) : null}
@@ -134,17 +186,20 @@ function Banner({ run, x }: { run: RunSnapshot; x: Experiment }) {
           ) : null}
           {why ? <ErrorNote error={diagErr} /> : null}
           <div class="acts">
-            {resumeBtn}
-            {run.state === 'failed' ? (
+            {fixKey ? (
+              <button type="button" class="btn primary" title={`Open ${fixKey} in Setup`}
+                onClick={() => editConfigField(x.key, fixKey)}>Edit {fixKey.split('.').pop()}</button>
+            ) : null}
+            {resumeBtn(!fixKey)}
+            {failed ? (
               <a class="btn" href="#log" onClick={(e) => {
                 e.preventDefault();
                 document.getElementById('log')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
               }}>Show log</a>
-            ) : null}
-            {run.state !== 'failed' ? (
+            ) : (
               <button type="button" class="btn" aria-expanded={why} onClick={() => setWhy(!why)}>
                 {why ? 'Hide details' : 'Why?'}</button>
-            ) : null}
+            )}
             <Cli cmd={run.cli_actions.resume} />
           </div>
         </div>
@@ -158,19 +213,17 @@ function Banner({ run, x }: { run: RunSnapshot; x: Experiment }) {
     const bestE = toNum(best?.epoch);
     return (
       <div class="banner ok" role="status">
-        <div class="bx">
+        <div class="bx mon-oneline">
           <span class="lead">{train ? `Training finished${bestE !== null ? `; best ${String(best?.metric ??
             'validation loss')} ${sig(best?.value)} at epoch ${bestE + 1}` : ''}.` : `${run.detail}.`}</span>
-          <div class="acts">
-            {train ? (
-              <button type="button" class="btn primary"
-                onClick={() => navigate({ view: 'exp', key: x.key, tab: 'launch' })}>Roll out</button>
-            ) : (
-              <button type="button" class="btn primary"
-                onClick={() => navigate({ view: 'exp', key: x.key, tab: 'results' })}>Results</button>
-            )}
-            <Cli cmd={run.cli_actions.rollout} />
-          </div>
+          {train ? (
+            <button type="button" class="btn primary"
+              onClick={() => openLaunch({ key: x.key, kind: 'rollout' })}>Roll out…</button>
+          ) : run.kind === 'preprocess' && !x.train ? (
+            <button type="button" class="btn primary"
+              onClick={() => openLaunch({ key: x.key, kind: 'train' })}>Start training…</button>
+          ) : null}
+          {train ? <Cli cmd={run.cli_actions.rollout} /> : null}
         </div>
       </div>
     );
@@ -181,7 +234,6 @@ function Banner({ run, x }: { run: RunSnapshot; x: Experiment }) {
       <div class="bx">
         <span class="lead">{run.detail || 'State unknown'}</span>
         <span class="detail muted">The scheduler and the run's files don't say yet. Sync, or check the log.</span>
-        <Cli cmd={run.cli} />
       </div>
     </div>
   );
@@ -218,126 +270,203 @@ function currentJob(run: RunSnapshot): JobView | null {
     ?? run.jobs.find((j) => j.state === 'queued') ?? null;
 }
 
-function Kpis({ run, rows, live }: { run: RunSnapshot; rows: Record<string, unknown>[]; live: LiveProgress | null }) {
+/** A job's state: `word` for the chain's summary ("2 done · 1 hit walltime · 3 removed"), `text` in full. */
+function jobTile(j: JobView, earlierFailed: boolean): { cls: string; word: string; text: string } {
+  switch (j.state) {
+    case 'running':
+      return { cls: 'run', word: 'running', text: `running ${hm(toNum(j.walltime_used_s))}` };
+    case 'queued':
+      return { cls: 'queue', word: 'queued', text: j.estimated_start ? `queued · est. ${utcTime(j.estimated_start)}`
+        : 'queued' };
+    case 'held':
+      return { cls: 'held', word: 'held', text: 'held (afterok)' };
+    case 'finished': {
+      if (j.walltime_exceeded) return { cls: 'fail', word: 'hit walltime', text: 'hit its walltime' };
+      if (j.signal) return { cls: 'fail', word: 'failed', text: `signal ${j.signal}` };
+      if (j.exit_status === 0) return { cls: 'done', word: 'done', text: 'exit 0' };
+      return { cls: 'fail', word: 'failed', text: j.exit_status !== null ? `exit ${j.exit_status}` : 'finished' };
+    }
+    case 'gone':
+      return earlierFailed ? { cls: 'cancel', word: 'removed', text: 'removed (afterok)' }
+        : { cls: 'gone', word: 'gone', text: 'gone' };
+    default:
+      return { cls: '', word: 'unknown', text: j.raw_state ?? 'unknown' };
+  }
+}
+
+/** The job chain as one bar, a segment per job: its state in words beside it and in each segment's tooltip. */
+function ChainBar({ run, cur }: { run: RunSnapshot; cur: JobView | null }) {
+  let failed = false;
+  const tiles = run.jobs.map((j) => {
+    const t = jobTile(j, failed);
+    if (t.cls === 'fail') failed = true;
+    return { j, t };
+  });
+  const counts = new Map<string, number>();
+  for (const { t } of tiles) counts.set(t.word, (counts.get(t.word) ?? 0) + 1);
+  const summary = [...counts].map(([w, n]) => `${n} ${w}`).join(' · ');
+  return (
+    <>
+      <ol class="mon-chain" aria-label={`Job chain: ${summary}`}>
+        {tiles.map(({ j, t }) => {
+          const isCur = cur?.job_id === j.job_id;
+          const tip = [`Job ${j.index}`, j.job_id, t.text, j.end_cause, j.exec_host].filter(Boolean).join(' · ');
+          return (
+            <li key={j.job_id} class={`mon-seg ${t.cls}${isCur ? ' cur' : ''}`} title={tip}
+              aria-current={isCur ? 'step' : undefined}><span class="sr-only">{tip}</span></li>
+          );
+        })}
+      </ol>
+      <span class="d">{summary}</span>
+    </>
+  );
+}
+
+function TrainCards({ run, rows, live }: { run: RunSnapshot; rows: Record<string, unknown>[]; live: LiveProgress | null }) {
   const total = run.epochs_total;
-  const lastIdx = toNum(run.latest_epoch?.epoch);
-  const doneCsv = lastIdx === null ? 0 : lastIdx + 1;
-  const done = Math.max(doneCsv, run.state === 'running' && live?.epoch !== null && live ? live.epoch! : 0);
-  const last = rows[rows.length - 1];
-  const prev = rows[rows.length - 2];
-  const vl = toNum(last?.valid_loss ?? run.latest_epoch?.valid_loss);
-  const pvl = toNum(prev?.valid_loss);
-  const change = vl !== null && pvl ? (100 * (vl - pvl)) / pvl : null;
+  const running = run.state === 'running';
+  const lastRow = rows[rows.length - 1];
+  const lastIdx = Math.max(toNum(run.latest_epoch?.epoch) ?? -1, lastRow ? epochOf(lastRow) ?? -1 : -1);
+  const liveEpoch = running && live && live.epoch !== null ? live.epoch : null;
+  const done = Math.max(lastIdx + 1, liveEpoch ?? 0);
+  const b = live?.batch ?? null;
+  const bs = live?.batches ?? null;
+  const p = liveEpoch !== null && b !== null && bs ? pct(b, bs) : null;
+  const fresh = live?.at ? (now.value - live.at) / 1000 : null;
+  const eta = running && live?.etaS != null && (fresh === null || fresh < 60) && !run.stale ? live.etaS : null;
+  const left = runTimeLeft(run, done, liveEpoch !== null ? live : null, eta);
+
+  // Validation loss: latest, best, and the trend over the last epochs.
+  const vals = rows.length ? rows.map((r) => toNum(r.valid_loss))
+    : run.epoch_tail?.metric === 'valid_loss' ? run.epoch_tail.values.map(toNum) : [];
+  const vl = toNum(lastRow?.valid_loss ?? run.latest_epoch?.valid_loss);
+  const best = run.best;
+  const bestV = best && (best.metric === undefined || best.metric === 'valid_loss') ? toNum(best.value) : null;
+  const bestE = toNum(best?.epoch);
+  const trend = lossTrend(vals, 5);
+
   const job = currentJob(run);
   const used = toNum(job?.walltime_used_s);
   const limit = toNum(job?.walltime_limit_s);
-  const running = run.state === 'running';
-  const b = live?.batch ?? null;
-  const bs = live?.batches ?? null;
-  const p = b !== null && bs ? pct(b, bs) : null;
-  const eta = live?.etaS ?? null;
-  const fresh = live?.at ? (now.value - live.at) / 1000 : null;
   return (
-    <div class="kpis">
+    <div class="kpis mon-kpis">
       <div class="kpi">
         <span class="eyebrow">Epoch</span>
         <span class="v">{done}<small> / {total ?? '?'}</small></span>
-        {total ? <div class="bar"><i style={{ width: `${pct(done, total)}%` }} /></div> : null}
-        <span class="d">{run.epochs_per_job ? `${run.epochs_per_job} epochs per job` : '—'}</span>
+        {total ? <div class="bar" role="presentation"><i style={{ width: `${pct(done, total)}%` }} /></div> : null}
+        {p !== null && liveEpoch !== null ? (
+          <>
+            <div class="bar mon-thin" role="presentation"><i style={{ width: `${p}%` }} /></div>
+            <span class="d">epoch {liveEpoch + 1}: {Math.floor(p)}%{eta !== null ? ` · ~${duration(eta)} left` : ''}
+              {fresh !== null && fresh > 30 ? ` · updated ${duration(fresh)} ago` : ''}</span>
+          </>
+        ) : null}
+        {left ? <span class="d mon-left" title={left.basis}>~{duration(left.seconds)} left in the run</span> : null}
+        {!running && run.epochs_per_job ? <span class="d">{run.epochs_per_job} epochs per job</span> : null}
       </div>
       <div class="kpi">
         <span class="eyebrow">Validation loss</span>
         <span class={`v${vl === null ? ' na' : ''}`}>{sig(vl)}</span>
-        <span class={`d${change !== null ? (change <= 0 ? ' good' : ' bad') : ''}`}>
-          {change !== null ? `${change <= 0 ? '▼' : '▲'} ${Math.abs(change).toFixed(1)}% vs epoch ${doneCsv - 1}` :
-            lastIdx !== null ? `epoch ${doneCsv}` : 'after the first epoch'}
-        </span>
+        {bestV !== null && bestE !== null ? <span class="d">best {sig(bestV)} @ epoch {bestE + 1}</span> : null}
+        {trend ? (
+          <span class={`d${trend.dir === 'falling' ? ' good' : trend.dir === 'rising' ? ' bad' : ''}`}
+            title={`A least-squares line through valid_loss over the last ${trend.n} epochs; a change within the ` +
+              'epoch-to-epoch scatter counts as flat.'}>
+            <span aria-hidden="true">{trend.dir === 'falling' ? '▼ ' : trend.dir === 'rising' ? '▲ ' : '→ '}</span>
+            {trend.dir === 'flat' ? `flat over the last ${trend.n} epochs`
+              : `${trend.dir} ${Math.abs(trend.pct).toFixed(1)}% over the last ${trend.n} epochs`}
+          </span>
+        ) : vl === null ? <span class="d">after the first epoch</span> : null}
       </div>
-      <div class="kpi">
+      <div class="kpi" data-guide="panel:jobs">
         <span class="eyebrow">Job</span>
         <span class="v">{job ? job.index : '—'}<small> / {run.jobs.length || '?'}</small></span>
+        {used !== null && limit ? <div class="bar" role="presentation"><i style={{ width: `${pct(used, limit)}%` }} /></div>
+          : null}
         <span class="d">{used !== null ? `walltime ${hm(used)}${limit ? ` of ${hm(limit)}` : ''}` :
-          job?.state === 'queued' ? 'waiting in the queue' : limit ? `limit ${hm(limit)}` : '—'}</span>
-        {used !== null && limit ? <div class="bar"><i style={{ width: `${pct(used, limit)}%` }} /></div> : null}
-      </div>
-      <div class="kpi">
-        <span class="eyebrow">{running && live?.epoch !== null && live ? `Epoch ${live.epoch! + 1} in progress` :
-          'Epoch in progress'}</span>
-        <span class={`v${p === null || !running ? ' na' : ''}`}>{running && p !== null ? Math.floor(p) : '—'}
-          {running && p !== null ? <small>%</small> : null}</span>
-        {running && p !== null ? <div class="bar"><i style={{ width: `${p}%` }} /></div> : null}
-        <span class="d">{running && b !== null && bs ? `${b} / ${bs} batches` : running ? 'no progress reported yet' :
-          'not running'}{running && eta !== null && (fresh === null || fresh < 60) && !run.stale
-            ? ` · about ${duration(eta)} left` : ''}
-          {running && fresh !== null && fresh > 30 ? ` · last update ${duration(fresh)} ago` : ''}</span>
+          job?.state === 'queued' ? 'waiting in the queue' : limit ? `walltime limit ${hm(limit)}` : ''}</span>
+        {run.jobs.length > 1 ? <ChainBar run={run} cur={job} /> : null}
       </div>
     </div>
   );
 }
 
-/** Cards for preprocess and rollout runs, which have no epochs. */
+/** An init time as forecasters write it: "2020-07-08T00:00:00" → "2020-07-08 00Z". */
+function initTime(iso: string): string {
+  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})/.exec(iso);
+  return m ? `${m[1]} ${m[2]}${m[3] === '00' ? '' : `:${m[3]}`}Z` : iso;
+}
+
+/** Cards for rollout and preprocess runs, which have no epochs. A rollout's progress is inits written (its
+ * `rollout.progress` events, `run.rollout`); a preprocess run's is steps. */
 function RunCards({ run, live }: { run: RunSnapshot; live: LiveProgress | null }) {
   const job = currentJob(run);
   const used = toNum(job?.walltime_used_s);
   const limit = toNum(job?.walltime_limit_s);
   const started = parseTime(job?.started_at ?? null);
+  const running = run.state === 'running';
+  const roll = run.kind === 'rollout' || run.kind === 'realtime';
+  const p = run.rollout;
+  const done = p?.inits_done ?? null;
+  const total = p?.inits_total ?? null;
+  // Time left, from the pace so far: only while running, once something is written.
+  const left = running && started && done && total && done < total
+    ? ((now.value - started) / 1000 / done) * (total - done) : null;
+  const ckpt = p?.checkpoint_epoch !== null && p?.checkpoint_epoch !== undefined ? `epoch ${p.checkpoint_epoch + 1}`
+    : p?.checkpoint ? p.checkpoint.split('/').pop() ?? p.checkpoint : null;
   return (
-    <div class="kpis">
-      <div class="kpi"><span class="eyebrow">Kind</span><span class="v">{run.kind}</span>
-        <span class="d">{run.detail}</span></div>
-      <div class="kpi"><span class="eyebrow">Job</span>
+    <div class="kpis mon-kpis">
+      {roll ? (
+        <div class="kpi">
+          <span class="eyebrow">Forecasts</span>
+          <span class={`v${done === null ? ' na' : ''}`}>{done ?? '—'}{total ? <small> / {total} inits</small> : null}</span>
+          {total && done !== null ? <div class="bar"><i style={{ width: `${pct(done, total)}%` }} /></div> : null}
+          <span class="d">{p?.last_init ? `latest init ${initTime(p.last_init)}` : running ? 'no progress reported yet' : '—'}
+            {p?.steps_per_init ? ` · ${p.steps_per_init} steps each` : ''}
+            {left !== null ? ` · about ${duration(left)} left` : ''}</span>
+        </div>
+      ) : running || live?.batch !== undefined && live?.batch !== null ? (
+        <div class="kpi">
+          <span class="eyebrow">Steps</span>
+          <span class="v">{live?.batch ?? '—'}{live?.batches ? <small> / {live.batches}</small> : null}</span>
+          {live?.batch && live.batches ? <div class="bar"><i style={{ width: `${pct(live.batch, live.batches)}%` }} />
+          </div> : null}
+          <span class="d">{live?.at ? `updated ${ago(live.at, now.value)}` : 'no progress reported yet'}</span>
+        </div>
+      ) : null}
+      {roll ? (
+        <div class="kpi" title={p?.checkpoint ?? undefined}>
+          <span class="eyebrow">Checkpoint</span>
+          <span class={`v${ckpt ? '' : ' na'}`}>{ckpt ?? '—'}</span>
+          <span class="d">{ckpt ? 'the model this rollout runs' : 'not reported'}</span>
+        </div>
+      ) : null}
+      <div class="kpi" data-guide={run.jobs.length > 1 ? undefined : 'panel:jobs'}>
+        <span class="eyebrow">Job</span>
         <span class="v">{job ? job.index : '—'}<small> / {run.jobs.length || '?'}</small></span>
-        <span class="d">{used !== null ? `walltime ${hm(used)}${limit ? ` of ${hm(limit)}` : ''}` : '—'}</span></div>
-      <div class="kpi"><span class="eyebrow">Steps</span>
-        <span class="v">{live?.batch ?? '—'}{live?.batches ? <small> / {live.batches}</small> : null}</span>
-        <span class="d">{live?.at ? `updated ${ago(live.at, now.value)}` : 'no progress reported'}</span></div>
-      <div class="kpi"><span class="eyebrow">Started</span>
-        <span class="v">{started ? clockTime(started, false) : '—'}</span>
-        <span class="d">{started ? ago(started, now.value) : run.state}</span></div>
+        {used !== null && limit ? <div class="bar"><i style={{ width: `${pct(used, limit)}%` }} /></div> : null}
+        <span class="d">{used !== null ? `walltime ${hm(used)}${limit ? ` of ${hm(limit)}` : ''}` :
+          job?.state === 'queued' ? 'waiting in the queue' : '—'}
+          {started ? ` · started ${clockTime(started, false)}` : ''}</span>
+      </div>
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
-// Job chain
+// Job chain (preprocess and rollout runs; a train run's chain is in its Job card)
 // ---------------------------------------------------------------------------
 
-function jobTile(j: JobView, earlierFailed: boolean): { cls: string; text: string } {
-  switch (j.state) {
-    case 'running':
-      return { cls: 'run', text: `running ${hm(toNum(j.walltime_used_s))}` };
-    case 'queued':
-      return { cls: 'queue', text: j.estimated_start ? `queued · ${utcTime(j.estimated_start)}` : 'queued' };
-    case 'held':
-      return { cls: 'held', text: 'held · afterok' };
-    case 'finished': {
-      if (j.walltime_exceeded) return { cls: 'fail', text: 'walltime' };
-      if (j.signal) return { cls: 'fail', text: `signal ${j.signal}` };
-      if (j.exit_status === 0) return { cls: 'done', text: 'exit 0' };
-      return { cls: 'fail', text: j.exit_status !== null ? `exit ${j.exit_status}` : 'finished' };
-    }
-    case 'gone':
-      return earlierFailed ? { cls: 'cancel', text: 'removed' } : { cls: 'gone', text: 'gone' };
-    default:
-      return { cls: '', text: j.raw_state ?? 'unknown' };
-  }
-}
-
 function JobChain({ run }: { run: RunSnapshot }) {
-  if (!run.jobs.length) return null;
+  if (run.jobs.length < 2) return null;
   const cur = currentJob(run);
   let failed = false;
   const n = run.jobs.length;
   return (
     <div class="panel" data-guide="panel:jobs">
-      <div class="panel-h">
-        <h2>Job chain</h2>
-        <span class="src">{n} job{n === 1 ? '' : 's'}
-          {run.epochs_total && run.epochs_per_job ? ` = ${run.epochs_total} epochs ÷ ${run.epochs_per_job} per job` : ''}
-          {' '}· from the run's ledger in <code>save_loc</code></span>
-      </div>
+      <div class="panel-h"><h2>Job chain</h2></div>
       <div class="chain-wrap">
-        <ol class="chain" style={{ minWidth: `${Math.min(n, 12) * 86}px`, listStyle: 'none', margin: 0, padding: 0 }}>
+        <ol class="chain mon-tiles" style={{ minWidth: `${Math.min(n, 12) * 86}px` }}>
           {run.jobs.map((j) => {
             const t = jobTile(j, failed);
             if (t.cls === 'fail') failed = true;
@@ -346,7 +475,6 @@ function JobChain({ run }: { run: RunSnapshot }) {
                 aria-current={cur?.job_id === j.job_id ? 'step' : undefined}
                 title={[j.job_id, j.exec_host, j.comment].filter(Boolean).join(' · ')}>
                 <b>Job {j.index}</b>
-                <span>{j.job_id.split('.')[0]}</span>
                 <span>{t.text}</span>
               </li>
             );
@@ -358,20 +486,19 @@ function JobChain({ run }: { run: RunSnapshot }) {
 }
 
 // ---------------------------------------------------------------------------
-// Freshness
+// Freshness: only when the numbers may be old
 // ---------------------------------------------------------------------------
 
 function Freshness({ run, feed, live }: { run: RunSnapshot; feed: RunFeed; live: boolean }) {
   const [connect, setConnect] = useState<string | null>(null);
   const h = hosts.value.find((x) => x.host === run.host);
   const asOf = parseTime(run.as_of);
-  const st = feed.status.value;
   const lastEv = feed.lastEventAt.value;
   const needsLogin = h?.state === 'needs_login';
   const down = h?.state === 'unreachable';
   if (run.stale || needsLogin || down) {
     return (
-      <div class="fresh">
+      <div class="fresh mon-fresh" role="status">
         <StaleBadge>stale</StaleBadge>
         <span>cached {asOf ? ago(asOf, now.value) : 'never'}</span>
         <span>· {needsLogin ? 'needs login' : down ? `${run.host} unreachable${h?.detail ? ` (${h.detail})` : ''}`
@@ -379,24 +506,21 @@ function Freshness({ run, feed, live }: { run: RunSnapshot; feed: RunFeed; live:
         {needsLogin && h?.transport === 'inproc' ? (
           <button type="button" class="btn small primary" onClick={() => setConnect(run.host)}>Connect</button>
         ) : null}
-        {needsLogin && h?.transport !== 'inproc' && h?.login_command ? <Cli cmd={h.login_command} /> : null}
+        {needsLogin && h?.transport !== 'inproc' && h?.login_command ? <Cli always cmd={h.login_command} /> : null}
         {connect ? <ConnectDialog host={connect} onClose={() => setConnect(null)} /> : null}
       </div>
     );
   }
-  return (
-    <div class="fresh">
-      <span>as of {asOf ? clockTime(asOf) : '—'}</span>
-      {live ? (
-        <>
-          <span class={`live-dot${st === 'open' ? '' : ' off'}`} aria-hidden="true" />
-          <span>{st === 'open' ? 'live' : 'reconnecting'}
-            {lastEv ? ` · last point ${ago(lastEv, now.value)}` : ''}</span>
-        </>
-      ) : <span>· {run.state}, nothing more will change</span>}
-      <span class="right"><Cli cmd={run.cli} /></span>
-    </div>
-  );
+  if (live && feed.status.value === 'reconnecting') {
+    return (
+      <div class="fresh mon-fresh" role="status">
+        <span class="live-dot off" aria-hidden="true" />
+        <span>Reconnecting to live updates{lastEv ? ` · last point ${ago(lastEv, now.value)}` : ''}
+          {asOf ? ` · as of ${clockTime(asOf)}` : ''}</span>
+      </div>
+    );
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -412,36 +536,31 @@ export function Monitor({ x, run }: { x: Experiment; run: RunSnapshot }) {
   const [varSel, setVarSel] = useState<VarColumn | null>(null);
   const varCol = varSel ?? vars.cols[0] ?? null;
   const train = run.kind === 'train';
+  // Before the first epoch (failed at epoch 0, queued, planned) the banner and the log are the page.
+  // In-epoch points alone (a run that died inside epoch 1) don't make a curve worth showing once it has stopped.
+  const hasEpochs = epochs.rows.length > 0 || toNum(run.latest_epoch?.epoch) !== null;
+  const body = train && (run.state === 'running' || hasEpochs);
   return (
     <>
-      {x.approvals.length ? (
-        <div class="banner warn">
-          <div class="bx">
-            <span class="lead">{x.approvals.length === 1 ? 'An approval is waiting for this experiment.' :
-              `${x.approvals.length} approvals are waiting for this experiment.`}</span>
-            <span class="detail">{x.approvals.map((a) => `${a.summary.title ?? a.action} (asked by ${a.requested_by ??
-              'an MCP client'})`).join(' · ')}</span>
-            <div class="acts"><a class="btn" href="#approvals">Review</a></div>
-          </div>
-        </div>
-      ) : null}
+      <Freshness run={run} feed={feed} live={live} />
+      <ApprovalLine list={x.approvals} />
       <Banner run={run} x={x} />
       <Health run={run} />
-      {train ? <Kpis run={run} rows={epochs.rows} live={progress} /> : <RunCards run={run} live={progress} />}
-      {train ? (
-        <div class="grid2">
-          <LossPanel run={run} rows={epochs.rows} rowsError={epochs.error} points={points} mode={mode}
-            setMode={setMode} varCol={varCol} varRows={vars.rows} />
-          <VarPanel run={run} data={vars} selected={mode === 'rmse' ? varCol?.column ?? null : null}
-            onSelect={(c) => {
-              setVarSel(c);
-              setMode('rmse');
-            }} />
-        </div>
+      {body ? <TrainCards run={run} rows={epochs.rows} live={progress} /> : null}
+      {!train ? <RunCards run={run} live={progress} /> : null}
+      {body ? (
+        <LossPanel run={run} rows={epochs.rows} rowsError={epochs.error} points={points} mode={mode}
+          setMode={setMode} varCol={varCol} varRows={vars.rows} />
       ) : null}
-      <JobChain run={run} />
-      <LiveLog run={run} feed={feed} anchor="log" />
-      <Freshness run={run} feed={feed} live={live} />
+      {body ? (
+        <VarPanel run={run} data={vars} selected={mode === 'rmse' ? varCol?.column ?? null : null}
+          onSelect={(c) => {
+            setVarSel(c);
+            setMode('rmse');
+          }} />
+      ) : null}
+      {!train ? <JobChain run={run} /> : null}
+      <LiveLog run={run} feed={feed} anchor="log" expanded={run.state === 'failed'} />
     </>
   );
 }

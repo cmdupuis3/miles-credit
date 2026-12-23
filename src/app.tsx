@@ -6,6 +6,7 @@ import { GuideHalo } from './components/GuideHalo';
 import { ShowBanners } from './components/ShowBanner';
 import { TopBar } from './components/TopBar';
 import { Toast } from './components/ui';
+import { defaultTab } from './lib/experiments';
 import { navigate, route } from './lib/router';
 import { experiments, loggedOut, runsError, runsLoaded, studioDown } from './state/store';
 import { Activity } from './views/Activity';
@@ -21,7 +22,7 @@ function Workspace() {
 
   // "#/" opens the experiment that most needs attention (the rail's first).
   useEffect(() => {
-    if (r.view === 'home' && list[0]) navigate({ view: 'exp', key: list[0].key, tab: 'monitor' });
+    if (r.view === 'home' && list[0]) navigate({ view: 'exp', key: list[0].key, tab: defaultTab(list[0]) });
   }, [r.view, list[0]?.key]);
 
   if (r.view === 'approvals') return <Approvals />;

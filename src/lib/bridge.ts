@@ -2,11 +2,11 @@
 // unsaved edit reads in the activity log, and where a show_in_studio banner points. state/bridge.ts does the I/O.
 
 import type { EditOp, FocusRequest } from '../api/types.gen';
-import type { Experiment, Tab } from './experiments';
+import { tabNamed, type Experiment, type Tab } from './experiments';
 import type { Route } from './router';
 
 export const TAB_LABEL: Record<Tab, string> = {
-  monitor: 'Monitor', config: 'Config', launch: 'Launch', results: 'Results', files: 'Files',
+  setup: 'Setup', training: 'Training', testing: 'Testing', inference: 'Inference', files: 'Files',
 };
 
 /** The activity-log line for landing on a page, or null for pages not worth a line. */
@@ -31,7 +31,7 @@ export function draftText(path: string, n: number): string {
   return `Editing ${path}: ${n} unsaved change${n === 1 ? '' : 's'}`;
 }
 
-/** What the page shows, for Claude. The config and its unsaved edits ride along on the Config tab, or whenever there
+/** What the page shows, for Claude. The config and its unsaved edits ride along on the Setup tab, or whenever there
  * are edits to the experiment's config. */
 export function focusOf(r: Route, routeHash: string, x: Experiment | null, runId: string | null,
   config: { path: string | null; ops: EditOp[] }, visible: boolean): FocusRequest {
@@ -40,7 +40,7 @@ export function focusOf(r: Route, routeHash: string, x: Experiment | null, runId
     f.save_loc = x?.saveLoc ?? null;
     f.run_id = runId;
     f.tab = r.tab;
-    if (config.path && (r.tab === 'config' || config.ops.length)) {
+    if (config.path && (r.tab === 'setup' || config.ops.length)) {
       f.config_path = config.path;
       f.draft_ops = config.ops.slice(0, 200);
     }
@@ -57,13 +57,11 @@ export interface ShowNote {
   at: string;
 }
 
-const TABS: Tab[] = ['monitor', 'config', 'launch', 'results', 'files'];
-
 /** A `studio.show` event's data as a banner, or null when it's malformed. */
 export function showNote(seq: number, at: string, data: Record<string, unknown>): ShowNote | null {
   const runId = typeof data.run_id === 'string' && data.run_id ? data.run_id : null;
   const saveLoc = typeof data.save_loc === 'string' && data.save_loc ? data.save_loc : null;
   if (!runId && !saveLoc) return null;
-  const tab = TABS.includes(data.tab as Tab) ? (data.tab as Tab) : 'monitor';
+  const tab = tabNamed(data.tab) ?? 'training';
   return { seq, runId, saveLoc, tab, note: typeof data.note === 'string' ? data.note : '', at };
 }

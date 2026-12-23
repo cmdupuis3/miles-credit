@@ -6,7 +6,8 @@ standing in for `python -m credit.remote` on a login node. The scenarios follow 
 - wxformer_1deg_v3      training, job 4 of 10, epochs advancing live (progress, per-variable values, tqdm, CSV)
 - crossformer_025deg_ft queued, job 1 of 8 waiting with an estimated start, jobs 2-8 held (afterok)
 - hrrr_conus_unet       stopped: job 2 of 6 hit walltime during epoch 20; Claude has asked to resume it
-- fuxi_6h_baseline      training completed, then a rollout wrote forecasts
+- fuxi_6h_baseline      training completed, then a rollout wrote 30 of 30 forecasts; a second rollout is running
+                        now, one more init every 20-40 s (rollout.progress)
 - era5_crossformer_dbg  failed: CUDA out of memory in epoch 0
 
 and two hosts: `casper` (connected) and `derecho`, an in-process host that needs Connect: confirm the host key, then
@@ -469,6 +470,47 @@ class TrainerSim:
                 pass
 
 
+def inits(first: datetime, n: int) -> list[str]:
+    """`n` daily init times from `first`, ISO 8601 like `rollout_gen2.py`'s pandas timestamps."""
+    return [(first + timedelta(days=i)).isoformat() for i in range(n)]
+
+
+class RolloutSim:
+    """Writes what `rollout_gen2.py` with an EventSink writes: `rollout.progress` before the first forecast and after
+    each one, a log line per init, and NetCDF stubs under `<save_loc>/forecasts/`."""
+
+    def __init__(self, hpc: FakeHPC, run_id: str, init_times: list[str], node: str, steps: int = 40):
+        self.hpc, self.run_id, self.inits, self.steps = hpc, run_id, init_times, steps
+        self.done = 0
+        self.save_loc = Path(hpc.run_json(run_id)["save_loc"])
+        self.checkpoint = str(self.save_loc / "checkpoint.pt")
+        jk = hpc.start_job(run_id, 1, host=node)
+        hpc.append_log(run_id, jk, "\n".join([
+            f"INFO rollout_gen2: job {jk} on {node}, 1 x A100 40GB",
+            f"INFO credit.models: Loading weights from {self.checkpoint}",
+            f"INFO rollout_gen2: Rank 0/1: {len(init_times)} init time(s), {steps} steps each",
+        ]) + "\n")  # fmt: skip
+        hpc.rollout_progress(run_id, 1, 0, len(init_times), None, steps, self.range, self.checkpoint)
+
+    @property
+    def range(self) -> tuple[str, str]:
+        return self.inits[0], self.inits[-1]
+
+    def step(self, dt_s: float = 0.0, live: bool = False) -> bool:
+        """Write the next forecast (`dt_s` seconds after the last one). Returns False once all are written."""
+        if self.done >= len(self.inits):
+            return False
+        if not live:
+            self.hpc.clock.advance(dt_s)
+        self.done += 1
+        self.hpc.rollout_forecast(self.run_id, 1, self.inits[self.done - 1], self.done, len(self.inits), self.steps,
+                                  self.range, self.checkpoint, lead_hours=(6, 240))  # fmt: skip
+        job = self.hpc.job_of(self.run_id, 1)
+        used = int((self.hpc.clock() - parse_ts(self.hpc._started_at(self.run_id, job["job_key"]))).total_seconds())
+        self.hpc.jobs[job["job_id"]]["walltime_used"] = f"{used // 3600:02d}:{used % 3600 // 60:02d}:{used % 60:02d}"
+        return self.done < len(self.inits)
+
+
 def _mmss(s: float) -> str:
     s = max(0, int(s))
     return f"{s // 60:02d}:{s % 60:02d}"
@@ -510,17 +552,9 @@ def build(hpc: FakeHPC) -> dict[str, Any]:
     clock.advance(3 * 3600)
     roll = make("fuxi_6h_baseline", "fuxi", 12, 12, "04:00:00", 1, kind="rollout", save_loc=scratch / "fuxi_6h_baseline")
     clock.advance(900)
-    jk = hpc.start_job(roll, 1, host="casper31")
-    for i, init in enumerate(["2020-01-01T00", "2020-01-02T00", "2020-01-03T00", "2020-01-04T00"]):
-        clock.advance(600)
-        hpc.emit(roll, jk, "proc", "rollout.forecast", {"init_time": init, "steps": 40})
-        out = scratch / "fuxi_6h_baseline" / "forecasts" / init
-        out.mkdir(parents=True, exist_ok=True)
-        for fh in (6, 120, 240):
-            p = out / f"pred_{init}_{fh:03d}.nc"
-            p.write_bytes(b"CDF\x01" + b"\0" * 2048)
-            hpc.emit(roll, jk, "proc", "output.written", {"path": str(p)})
-        hpc.append_log(roll, jk, f"INFO credit.rollout: init {init}: 40 steps written\n")
+    done = RolloutSim(hpc, roll, inits(datetime(2020, 1, 1), 30), node="casper31")
+    while done.step(dt_s=300):
+        pass
     hpc.finish_job(roll, 1, code=0)
 
     # 2. era5_crossformer_dbg: OOM in the first epoch (2 days ago).
@@ -581,7 +615,17 @@ def build(hpc: FakeHPC) -> dict[str, Any]:
     clock.offset = timedelta(0)
     eta = (datetime.now(UTC) + timedelta(minutes=47)).isoformat().replace("+00:00", "Z")
     hpc.set_job(cf, 1, estimated_start=eta, comment="Not Running: Insufficient amount of resource: ngpus")
-    return {"live": live, "wx": wx, "hrrr": hrrr}
+
+    # 6. fuxi_6h_baseline again: a summer rollout from the same checkpoint, started a few minutes ago, 6 of 48 written.
+    clock.offset = timedelta(minutes=-4)
+    summer = make("fuxi_6h_baseline", "fuxi", 12, 12, "04:00:00", 1, kind="rollout",
+                  save_loc=scratch / "fuxi_6h_baseline")
+    clock.advance(20)
+    rolling = RolloutSim(hpc, summer, inits(datetime(2020, 7, 1), 48), node="casper33")
+    for _ in range(6):
+        rolling.step(dt_s=35)
+    clock.offset = timedelta(0)
+    return {"live": live, "wx": wx, "hrrr": hrrr, "rolling": rolling}
 
 
 def build_derecho(hpc: FakeHPC) -> None:
@@ -610,6 +654,20 @@ async def simulate(live: TrainerSim, stop: asyncio.Event) -> None:
             live.end_job()
             await asyncio.sleep(8)
             live.start_job(live.job + 1, f"casper{20 + live.job + 1:02d}")
+
+
+async def simulate_rollout(sim: RolloutSim, stop: asyncio.Event) -> None:
+    """Advance the running rollout in real time: one more init every 20-40 seconds, then the job ends."""
+    rng = random.Random(7)
+    while not stop.is_set():
+        await asyncio.sleep(rng.uniform(20, 40))
+        if not sim.hpc.online:
+            continue
+        if not sim.step(live=True):
+            sim.hpc.append_log(sim.run_id, sim.hpc.job_of(sim.run_id, 1)["job_key"],
+                               f"INFO rollout_gen2: {len(sim.inits)} forecasts written to {sim.save_loc}/forecasts\n")
+            sim.hpc.finish_job(sim.run_id, 1, code=0)
+            return
 
 
 async def ask_like_claude(service: Service, hrrr: str) -> None:
@@ -698,6 +756,7 @@ def main() -> None:
         tasks = [asyncio.create_task(server.serve())]
         if built:
             tasks.append(asyncio.create_task(simulate(built["live"], stop)))
+            tasks.append(asyncio.create_task(simulate_rollout(built["rolling"], stop)))
             if not args.no_approvals:
                 tasks.append(asyncio.create_task(ask_like_claude(service, built["hrrr"])))
         loop = asyncio.get_running_loop()
@@ -717,14 +776,14 @@ def main() -> None:
                 elif cmd.split(" ", 1)[0] == "show" and built:
                     note = cmd[5:].strip() or "The validation loss is still falling; worth letting it run."
                     fut = asyncio.run_coroutine_threadsafe(
-                        service.show_in_studio(run_id=built["live"], tab="monitor", note=note), loop)
+                        service.show_in_studio(run_id=built["wx"], tab="training", note=note), loop)
                     res = fut.result(10)
                     print("shown" if res.get("gui_open") else "sent, but no browser tab is showing the studio",
                           flush=True)
                 elif cmd == "guide" and built:  # Claude's guide_user: walk to the epochs setting and Save
-                    live = built["live"]
+                    live = built["wx"]
                     steps = [GuideStepIn(target="experiment", run_id=live, note="This is the run that's training."),
-                             GuideStepIn(target="tab:config", run_id=live),
+                             GuideStepIn(target="tab:setup", run_id=live),
                              GuideStepIn(target="field:trainer.num_epoch", run_id=live,
                                          note="Fewer epochs per job fits the 12 h walltime."),
                              GuideStepIn(target="button:save", run_id=live)]

@@ -88,7 +88,30 @@ export function whereOf(r: RunSnapshot): string {
 // ---------------------------------------------------------------------------
 
 export type { StageStatus };
-export type Tab = 'monitor' | 'config' | 'launch' | 'results' | 'files';
+/** The experiment's tabs follow its lifecycle: setup → training → testing → inference, plus its files. */
+export type Tab = 'setup' | 'training' | 'testing' | 'inference' | 'files';
+
+export const TABS: Tab[] = ['setup', 'training', 'testing', 'inference', 'files'];
+
+/** Tab names from before the lifecycle tabs (links, Claude's older show_in_studio calls), mapped onto the new ones. */
+const LEGACY_TAB: Record<string, Tab> = {
+  monitor: 'training', config: 'setup', launch: 'training', results: 'inference',
+};
+
+/** A tab name from a URL or an event: a current one, a legacy one mapped, else null. */
+export function tabNamed(name: unknown): Tab | null {
+  if (typeof name !== 'string') return null;
+  if ((TABS as string[]).includes(name)) return name as Tab;
+  return LEGACY_TAB[name] ?? null;
+}
+
+/** The tab an experiment opens on: where it is in its lifecycle now. */
+export function defaultTab(x: Pick<Experiment, 'focus' | 'train'>): Tab {
+  const k = x.focus.kind;
+  if (k === 'rollout' || k === 'realtime') return 'inference';
+  if (k === 'preprocess' && !x.train) return 'setup';
+  return 'training';
+}
 
 export interface Stage {
   key: StageKey;
@@ -101,12 +124,12 @@ export interface Stage {
 }
 
 const STAGE: Record<StageKey, { label: string; cmd: string; tab: Tab }> = {
-  configure: { label: 'Configure', cmd: 'credit begin', tab: 'config' },
-  check: { label: 'Check', cmd: 'credit check', tab: 'config' },
-  preprocess: { label: 'Preprocess', cmd: 'credit preprocess', tab: 'launch' },
-  train: { label: 'Train', cmd: 'credit submit', tab: 'monitor' },
-  rollout: { label: 'Roll out', cmd: 'credit rollout', tab: 'results' },
-  evaluate: { label: 'Evaluate', cmd: 'credit metrics', tab: 'results' },
+  configure: { label: 'Configure', cmd: 'credit begin', tab: 'setup' },
+  check: { label: 'Check', cmd: 'credit check', tab: 'setup' },
+  preprocess: { label: 'Preprocess', cmd: 'credit preprocess', tab: 'setup' },
+  train: { label: 'Train', cmd: 'credit submit', tab: 'training' },
+  rollout: { label: 'Roll out', cmd: 'credit rollout', tab: 'inference' },
+  evaluate: { label: 'Evaluate', cmd: 'credit metrics', tab: 'testing' },
 };
 
 // ---------------------------------------------------------------------------

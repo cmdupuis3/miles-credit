@@ -85,6 +85,8 @@ export function GuideHalo() {
         <button type="button" class="btn small" onClick={() => { railOpen.value = true; }}>Open it</button>
       </span>
     );
+  } else if (s.target === 'panel:plan' || s.target === 'button:submit') {
+    status = <span class="small muted">It's in the launch dialog: open it with Launch… at the top of the experiment.</span>;
   } else {
     status = <span class="small muted">It isn't showing on this page{s.target.startsWith('field:') ?
       ' (is its section open as YAML?)' : ''}. Skip it, or ask Claude.</span>;

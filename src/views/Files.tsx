@@ -114,7 +114,7 @@ export function Files({ x, run }: { x: Experiment; run: RunSnapshot }) {
           <div class="empty">
             <b>Outside the folders the studio may read on {run.host}.</b>
             <span>Add the folder there with:</span>
-            <Cli cmd="credit remote-setup" />
+            <Cli always cmd="credit remote-setup" />
           </div>
         ) : <ErrorNote error={error} />}
         {listing ? (

@@ -282,3 +282,79 @@ export function useVarRows(run: RunSnapshot, feed: RunFeed): VarData {
 
   return { cols, rows, live, loading, error };
 }
+
+// ---------------------------------------------------------------------------
+// Numbers for the cards
+// ---------------------------------------------------------------------------
+
+export interface Trend {
+  dir: 'falling' | 'rising' | 'flat';
+  /** The fitted change across the window, in % of the fitted start. */
+  pct: number;
+  /** How many epochs the trend is over. */
+  n: number;
+}
+
+/** The trend of the last `n` values (a least-squares line, oldest first). A change that isn't clear of the
+ * epoch-to-epoch scatter (|slope| under twice its standard error) or under 0.5 % is flat, so normal noise isn't
+ * flagged. Null with fewer than three values. */
+export function lossTrend(values: (number | null | undefined)[], n = 5): Trend | null {
+  const ys = values.filter((v): v is number => typeof v === 'number' && Number.isFinite(v)).slice(-n);
+  const k = ys.length;
+  if (k < 3) return null;
+  const mx = (k - 1) / 2;
+  const my = ys.reduce((a, b) => a + b, 0) / k;
+  let sxx = 0;
+  let sxy = 0;
+  for (let i = 0; i < k; i++) {
+    sxx += (i - mx) ** 2;
+    sxy += (i - mx) * (ys[i]! - my);
+  }
+  const slope = sxy / sxx;
+  const start = my - slope * mx;
+  let ss = 0;
+  for (let i = 0; i < k; i++) ss += (ys[i]! - (start + slope * i)) ** 2;
+  const se = Math.sqrt(ss / (k - 2) / sxx);
+  const pct = start !== 0 ? (100 * slope * (k - 1)) / Math.abs(start) : 0;
+  const clear = Math.abs(slope) > 2 * se && Math.abs(pct) >= 0.5;
+  return { dir: !clear ? 'flat' : slope < 0 ? 'falling' : 'rising', pct, n: k };
+}
+
+export interface TimeLeft {
+  seconds: number;
+  /** How it was worked out, for a tooltip. */
+  basis: string;
+}
+
+/** Wall time left for the whole run while it trains: the rest of the epoch in progress, then the epochs after it at
+ * the seconds per epoch of finished jobs that ran their whole share (walltime used ÷ epochs per job, so validation
+ * and start-up are counted), else of the epoch in progress (elapsed + remaining, which leaves validation out). Queue
+ * waits between jobs aren't counted. Null when there is no honest basis. */
+export function runTimeLeft(run: RunSnapshot, done: number, live: LiveProgress | null, etaS: number | null):
+  TimeLeft | null {
+  const total = run.epochs_total;
+  if (run.state !== 'running' || !total || done >= total) return null;
+  const frac = live && live.batch !== null && live.batches ? Math.min(1, live.batch / live.batches) : null;
+  const per = run.epochs_per_job;
+  let perEpoch: number | null = null;
+  let basis = '';
+  if (per) {
+    const full = run.jobs.map((j) => (j.state === 'finished' && j.exit_status === 0 && !j.walltime_exceeded
+      ? toNum(j.walltime_used_s) : null)).filter((s): s is number => s !== null && s > 0);
+    if (full.length) {
+      perEpoch = full.reduce((a, b) => a + b, 0) / full.length / per;
+      basis = `at the pace of the finished job${full.length === 1 ? '' : 's'} (walltime ÷ ${per} epochs)`;
+    }
+  }
+  if (perEpoch === null && frac !== null && frac >= 0.05 && frac < 1 && etaS !== null && etaS > 0) {
+    perEpoch = etaS / (1 - frac);
+    basis = 'at the pace of the epoch in progress (validation not counted)';
+  }
+  if (perEpoch === null) return null;
+  const inEpoch = frac !== null ? 1 : 0;
+  const current = frac === null ? 0 : etaS !== null ? etaS : (1 - frac) * perEpoch;
+  const seconds = current + Math.max(0, total - done - inEpoch) * perEpoch;
+  const moreJobs = run.jobs.some((j) => j.state === 'queued' || j.state === 'held');
+  return { seconds, basis: `Estimated ${basis}${moreJobs ? '; time waiting in the queue between jobs isn\'t counted'
+    : ''}.` };
+}

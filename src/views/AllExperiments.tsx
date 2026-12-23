@@ -1,8 +1,8 @@
-// All experiments (DESIGN §5.3): status with detail, epoch progress, validation-loss sparkline, where, updated.
+// All experiments (DESIGN §5.3): status, epoch progress, validation-loss sparkline and best, where, updated.
 // Everything comes from the run snapshots, the sparkline included (their `epoch_tail`): no other reads.
 
 import { Pill, Spark, StaleBadge } from '../components/ui';
-import type { Experiment } from '../lib/experiments';
+import { defaultTab, type Experiment } from '../lib/experiments';
 import { ago, pct, sig, toNum } from '../lib/format';
 import { lossTail } from '../lib/metrics';
 import { href, navigate } from '../lib/router';
@@ -16,46 +16,41 @@ function epochs(x: Experiment): { done: number; total: number } | null {
   return { done: e === null ? 0 : e + 1, total: t.epochs_total };
 }
 
-
 export function AllExperiments() {
   const list = experiments.value;
   const needs = list.filter((x) => x.attention).length;
+  const manyHosts = new Set(list.map((x) => x.host)).size > 1;
   if (runsLoaded.value && !list.length) return <EmptyRuns error={runsError.value} />;
   return (
     <section class="work" aria-labelledby="all-h">
       <div class="xhead">
-        <div>
-          <h1 id="all-h">All experiments</h1>
-          <p class="muted small">{list.length} experiment{list.length === 1 ? '' : 's'}
-            {needs ? `, ${needs} need${needs === 1 ? 's' : ''} you` : ''}. An experiment is a <code>save_loc</code>:
-            the runs submitted into it and the files they wrote.</p>
-        </div>
+        <h1 id="all-h">All experiments</h1>
+        <span class="muted small">{list.length} experiment{list.length === 1 ? '' : 's'}
+          {needs ? `, ${needs} need${needs === 1 ? 's' : ''} you` : ''}</span>
       </div>
       <div class="panel tbl-wrap">
         <table>
           <thead>
             <tr>
-              <th>Experiment</th><th>Status</th><th>Progress</th><th>Valid loss</th><th>Where</th><th>Updated</th>
+              <th>Experiment</th><th>Status</th><th>Epochs</th><th>Validation loss</th><th class="r">Best</th>
+              {manyHosts ? <th>Where</th> : null}<th>Updated</th>
             </tr>
           </thead>
           <tbody>
             {list.map((x) => {
               const ep = epochs(x);
               const tail = lossTail(x.train);
-              const vl = tail ? tail.last : toNum(x.train?.latest_epoch?.valid_loss);
-              const t = x.focus.target ?? {};
-              const res = [t.nodes ? `${t.nodes} node${t.nodes === 1 ? '' : 's'}` : null,
-                t.gpus ? `${t.gpus} GPU` : null].filter(Boolean).join(' · ');
-              const go = href({ view: 'exp', key: x.key, tab: 'monitor' });
+              const best = toNum(x.train?.best?.value);
+              const vl = tail?.last ?? toNum(x.train?.latest_epoch?.valid_loss);
+              const tab = defaultTab(x);
               return (
-                <tr key={x.key} class="click" onClick={() => navigate({ view: 'exp', key: x.key, tab: 'monitor' })}>
+                <tr key={x.key} class="click" onClick={() => navigate({ view: 'exp', key: x.key, tab })}>
                   <td>
-                    <a class="mono" href={go} onClick={(e) => e.stopPropagation()}>{x.name}</a>
-                    <div class="small faint">{x.runs.length} run{x.runs.length === 1 ? '' : 's'}</div>
+                    <a class="mono" href={href({ view: 'exp', key: x.key, tab })}
+                      onClick={(e) => e.stopPropagation()}>{x.name}</a>
                   </td>
-                  <td>
+                  <td title={x.focus.detail}>
                     <Pill tone={x.tone}>{x.label}</Pill>
-                    <div class="small muted detail-cell">{x.focus.detail}</div>
                     {x.attentionWhy.length ? <div class="small err-text">{x.attentionWhy.join(' · ')}</div> : null}
                   </td>
                   <td class="prog-cell">
@@ -73,7 +68,8 @@ export function AllExperiments() {
                       <span>{vl === null ? '—' : sig(vl)}</span>
                     </div>
                   </td>
-                  <td>{x.where}<div class="small faint">{res}</div></td>
+                  <td class="r num">{best === null ? '—' : sig(best)}</td>
+                  {manyHosts ? <td>{x.where}</td> : null}
                   <td class="nowrap">
                     {ago(x.updated, now.value)}
                     {x.stale ? <div><StaleBadge>stale</StaleBadge></div> : null}
